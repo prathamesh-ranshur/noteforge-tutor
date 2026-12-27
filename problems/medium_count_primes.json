@@ -1,0 +1,50 @@
+{
+  "id": "medium_count_primes",
+  "title": "Count Primes Below N (Math)",
+  "difficulty": "medium",
+  "topic": "Math & Sieve of Eratosthenes",
+  "description": "Write a function `count_primes(n: int) -> int` that returns the total number of prime numbers strictly less than `n`.",
+  "function_name": "count_primes",
+  "starter_code": "def count_primes(n: int) -> int:\n    # Return how many prime numbers are strictly less than n\n    pass\n",
+  "rules": [
+    "A prime number is an integer greater than 1 with no divisors other than 1 and itself.",
+    "Count only primes strictly less than `n` (do not include `n` itself).",
+    "Return `0` if `n <= 2`."
+  ],
+  "constraints": [
+    "0 <= n <= 100,000",
+    "Must run within 2.0 seconds (use the Sieve of Eratosthenes)."
+  ],
+  "examples": [
+    {
+      "input": {"n": 10},
+      "output": 4,
+      "explanation": "There are 4 primes strictly less than 10: 2, 3, 5, and 7."
+    }
+  ],
+  "hint": "Create a boolean list `is_prime = [True] * n`, set indices `0` and `1` to `False`, and mark multiples of each prime `p` starting at `p * p` as `False`.",
+  "sample_tests": [
+    {
+      "name": "primes_below_10",
+      "input": {"n": 10},
+      "expected": 4
+    },
+    {
+      "name": "edge_n_equals_2",
+      "input": {"n": 2},
+      "expected": 0
+    }
+  ],
+  "hidden_tests": [
+    {
+      "name": "edge_n_equals_0",
+      "input": {"n": 0},
+      "expected": 0
+    },
+    {
+      "name": "primes_below_100",
+      "input": {"n": 100},
+      "expected": 25
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "mind": {
+    "title": "NoteForge Tutor",
+    "role": "Live on Vercel",
+    "link": "https://noteforge-tutor.vercel.app",
+    "summary": "AI Study & Customer Enablement Platform with a 44-problem GeeksforGeeks Python 3 Code Solver (Pyodide WASM + local ChromaDB semantic search), 54-question 11-topic Quiz & 45-Min Mock Interview Arena, local ChromaDB RAG Tutor Chatbot with citations, AI Code Reviewer, and Mind Stone x Thor Lightning HUD."
+  }
+}

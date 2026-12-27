@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NoteForge Tutor — Mind Stone HUD</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js" defer></script>
+  <script src="/static/app.js" defer></script>
+  <script src="/static/live_studio.js" defer></script>
+  <script src="/static/quiz_arena.js" defer></script>
+  <script src="/static/mind_hud.js" defer></script>
+</head>
+<body>
+  <div class="ambient-glow" aria-hidden="true"></div>
+  <canvas id="mind-stone-canvas" class="mind-stone-canvas" aria-hidden="true"></canvas>
+
+  <header class="topbar">
+    <div class="brand">
+      <button class="stone-orb" type="button" aria-label="Trigger Mind Stone Power Surge">
+        <span class="stone-ring ring-1"></span>
+        <span class="stone-ring ring-2"></span>
+        <span class="stone-core"></span>
+      </button>
+      <div>
+        <div class="brand-title-row">
+          <h1>NoteForge Tutor</h1>
+          <span class="badge-mind">MIND STONE</span>
+        </div>
+        <p class="subtitle">AI Study &amp; Customer Enablement Command Center</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <button id="power-mode-btn" class="btn btn-storm" type="button" title="Cycle Mind Stone × Thor Lightning intensity">⚡ Storm: Live</button>
+      <span id="health-pill" class="pill pill-muted">Connecting...</span>
+      <label class="toggle-chip" title="Read explanations and visual steps aloud">
+        <input type="checkbox" id="read-aloud-toggle" />
+        <span>Read Aloud</span>
+      </label>
+    </div>
+  </header>
+
+  <section class="telemetry-strip" aria-label="Study Progress Telemetry">
+    <div class="metric-tile">
+      <span class="metric-label">Concepts Forged</span>
+      <strong id="stat-concepts" class="metric-value">0</strong>
+    </div>
+    <div class="metric-tile">
+      <span class="metric-label">Mastery Rate</span>
+      <div class="metric-bar-row">
+        <strong id="stat-mastery-pct" class="metric-value">0%</strong>
+        <div class="progress-track"><div id="stat-mastery-bar" class="progress-fill"></div></div>
+      </div>
+    </div>
+    <div class="metric-tile">
+      <span class="metric-label">Adaptive Tier</span>
+      <strong id="stat-tier" class="metric-value gold-text">EASY</strong>
+    </div>
+    <div class="metric-tile">
+      <span class="metric-label">Current Streak</span>
+      <strong id="stat-streak" class="metric-value">0</strong>
+    </div>
+    <div class="metric-tile">
+      <span class="metric-label">Voice Dictation</span>
+      <strong class="metric-value subtle-text">Ctrl+Space</strong>
+    </div>
+  </section>
+
+  <nav class="tabbar" role="tablist" aria-label="Workspace Tabs">
+    <button class="tab active" data-tab="notes" role="tab" aria-selected="true" type="button">
+      <span class="tab-num">1</span> Notes &amp; 3D Flashcards
+    </button>
+    <button class="tab" data-tab="quiz" role="tab" aria-selected="false" type="button">
+      <span class="tab-num">2</span> Adaptive Quiz Arena
+    </button>
+    <button class="tab" data-tab="code" role="tab" aria-selected="false" type="button">
+      <span class="tab-num">3</span> Code Solver IDE
+    </button>
+    <button class="tab" data-tab="brain" role="tab" aria-selected="false" type="button">
+      <span class="tab-num">4</span> LLM Brain &amp; Voice
+    </button>
+    <button class="tab" data-tab="hub" role="tab" aria-selected="false" type="button">
+      <span class="tab-num">5</span> Learning Hub
+    </button>
+  </nav>
+
+  <main class="workspace">
+    <!-- TAB 1: NOTES & 3D FLASHCARDS -->
+    <section id="tab-notes" class="panel active" role="tabpanel">
+      <div class="split-grid">
+        <div class="card glass-card">
+          <div class="card-header">
+            <div>
+              <h2>Forge Study Notes</h2>
+              <p class="subtitle">Paste Markdown or upload `.md` / `.txt` to generate cards &amp; quizzes</p>
+            </div>
+            <label class="btn btn-ghost file-label">
+              Upload File
+              <input id="note-file-input" type="file" accept=".md,.txt,.markdown" hidden />
+            </label>
+          </div>
+          <div class="url-ingest-box">
+            <input id="note-url-input" class="input url-input" type="url" placeholder="Or paste any web link (docs, GeeksforGeeks, blog, tutorial) to analyze live..." />
+            <button id="forge-url-btn" class="btn btn-gold-outline" type="button">Analyze Link Live</button>
+          </div>
+          <div id="url-analysis-box" class="url-analysis-box hidden"></div>
+          <input id="note-title-input" class="input" type="text" placeholder="Deck title (e.g., Hybrid Search & Guardrails)" value="AI Engineering Study Notes" />
+          <textarea id="note-content-input" class="textarea" rows="10" placeholder="# Section Title&#10;## Concept Name&#10;Paste your notes here..."></textarea>
+          <div class="row-actions">
+            <button id="forge-notes-btn" class="btn btn-gold" type="button">Forge Concepts &amp; Flashcards</button>
+            <button id="export-csv-btn" class="btn btn-ghost" type="button">Export Anki CSV</button>
+            <span id="forge-status" class="muted"></span>
+          </div>
+        </div>
+
+        <div class="card glass-card">
+          <div class="card-header">
+            <div>
+              <h2>3-Day Spaced Repetition Queue</h2>
+              <p class="subtitle">Synced to SQLite + browser localStorage</p>
+            </div>
+            <div class="toolbar-group">
+              <span id="mastery-summary" class="pill pill-gold">0 concepts</span>
+              <button id="clear-notes-btn" class="btn btn-ghost" type="button" title="Remove old pre-loaded notes">Clear All</button>
+            </div>
+          </div>
+          <div id="mastery-list" class="mastery-list"></div>
+        </div>
+      </div>
+
+      <div class="section-header">
+        <h2>Interactive 3D Flashcards</h2>
+        <span class="muted">Click any card to flip in 3D · Launch Simple English explanations in one click</span>
+      </div>
+      <div id="concepts-grid" class="concepts-grid"></div>
+    </section>
+
+    <!-- TAB 2: QUERY-BASED QUIZ & TECHNICAL INTERVIEW ARENA -->
+    <section id="tab-quiz" class="panel" role="tabpanel">
+      <div class="card glass-card">
+        <div class="card-header">
+          <div>
+            <h2>Quiz &amp; Technical Interview Arena</h2>
+            <p class="subtitle">Zero-API built-in question bank across 11 topics · Easy / Medium / Advanced · Mixed formats + 3-level hints</p>
+          </div>
+          <span id="qa-bank-pill" class="pill pill-gold">Built-in Question Bank</span>
+        </div>
+
+        <div class="qa-filter-grid">
+          <input id="qa-query-input" class="input qa-query" type="text" placeholder="Type any concept/query (e.g., list, RAG, indexing, Redis, GIL, Streamlit)..." />
+          <select id="qa-topic-select" class="select">
+            <option value="all" selected>All Topics (11)</option>
+          </select>
+          <select id="qa-difficulty-select" class="select">
+            <option value="mixed" selected>Difficulty: Mixed (35/35/30)</option>
+            <option value="easy">Easy (Beginner)</option>
+            <option value="medium">Medium (Intermediate)</option>
+            <option value="advanced">Advanced (Expert)</option>
+          </select>
+          <select id="qa-type-select" class="select">
+            <option value="mixed" selected>Type: Mixed Formats</option>
+            <option value="mcq">MCQ</option>
+            <option value="multiselect">Multi-Select</option>
+            <option value="coding">Coding Challenge</option>
+            <option value="output">Predict Output</option>
+            <option value="debugging">Debugging</option>
+            <option value="interview">Conceptual Interview</option>
+            <option value="scenario">Scenario-Based</option>
+          </select>
+          <input id="qa-count-input" class="input qa-count" type="number" min="1" max="40" value="8" title="Number of questions (N)" />
+        </div>
+
+        <div class="row-actions mt-10">
+          <button id="qa-start-btn" class="btn btn-gold" type="button">Start Custom Quiz</button>
+          <button id="qa-interview-btn" class="btn btn-gold-outline" type="button">Start Technical Interview Mode</button>
+          <button id="qa-mock-btn" class="btn btn-storm" type="button">Start 45-Min Mock Interview</button>
+          <span id="qa-timer" class="pill pill-muted">00:00</span>
+        </div>
+
+        <div id="qa-notice-banner" class="banner hidden mt-12"></div>
+
+        <div id="qa-active-workspace" class="hidden mt-12">
+          <div class="quiz-progress-wrap">
+            <div class="progress-track progress-lg"><div id="qa-progress-fill" class="progress-fill"></div></div>
+          </div>
+          <div id="qa-nav-pills" class="nav-pills"></div>
+          <div id="qa-question-stage" class="mt-12"></div>
+          <div class="row-actions mt-12">
+            <button id="qa-prev-btn" class="btn btn-ghost" type="button">← Previous</button>
+            <button id="qa-next-btn" class="btn btn-ghost" type="button">Next →</button>
+            <button id="qa-submit-btn" class="btn btn-gold" type="button">Submit Quiz &amp; View Analytics</button>
+          </div>
+        </div>
+
+        <div id="qa-results" class="hidden mt-12"></div>
+
+        <div id="mock-workspace" class="hidden mt-12">
+          <div class="card-header">
+            <div>
+              <h3>45-Minute Full Mock Interview</h3>
+              <p class="subtitle">1 Easy GfG + 1 Medium GfG coding problem + 5 conceptual/scenario questions</p>
+            </div>
+            <span id="mock-countdown" class="pill pill-gold">45:00</span>
+          </div>
+          <div id="mock-coding-section" class="mt-10"></div>
+          <div id="mock-questions-section" class="mt-12"></div>
+          <div class="row-actions mt-12">
+            <button id="mock-submit-btn" class="btn btn-gold" type="button">Submit Mock Interview &amp; View Hiring Rubric</button>
+            <button id="mock-cancel-btn" class="btn btn-ghost" type="button">Exit Mock</button>
+          </div>
+        </div>
+        <div id="mock-results" class="hidden mt-12"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LEETCODE-STYLE CODE SOLVER IDE -->
+    <section id="tab-code" class="panel" role="tabpanel">
+      <div class="code-toolbar card glass-card">
+        <div class="toolbar-group search-toolbar-group">
+          <input id="problem-search-input" class="input problem-search-input" type="text" placeholder="Search GfG bank (e.g., sliding window, matrix, anagram, stack)..." />
+          <button id="problem-search-btn" class="btn btn-gold-outline" type="button">Search</button>
+          <button id="problem-search-clear-btn" class="btn btn-ghost" type="button">Reset</button>
+          <span id="problem-search-meta" class="pill pill-muted">44 problems</span>
+          <span id="problem-solved-badge" class="pill pill-pass">Solved: 0 / 44</span>
+        </div>
+        <div class="toolbar-group">
+          <label for="problem-filter" class="muted">Difficulty:</label>
+          <select id="problem-filter" class="select">
+            <option value="">All (44)</option>
+            <option value="easy">Easy (22)</option>
+            <option value="medium">Medium (22)</option>
+          </select>
+          <select id="problem-category" class="select">
+            <option value="">All Topics</option>
+            <option value="Arrays">Arrays</option>
+            <option value="Strings">Strings</option>
+            <option value="Maths">Maths</option>
+            <option value="Hashing">Hashing</option>
+            <option value="Sliding Window">Sliding Window</option>
+            <option value="Two Pointers">Two Pointers</option>
+            <option value="Matrix">Matrix</option>
+            <option value="Intervals">Intervals</option>
+            <option value="Stack">Stack</option>
+          </select>
+          <select id="problem-select" class="select select-wide"></select>
+        </div>
+        <div class="toolbar-group">
+          <label for="exec-mode-select" class="muted">Sandbox:</label>
+          <select id="exec-mode-select" class="select">
+            <option value="pyodide" selected>Pyodide WASM (In-Browser · Vercel Safe)</option>
+            <option value="server">Local Subprocess (python -I -S)</option>
+          </select>
+          <span id="pyodide-status" class="pill pill-muted">Pyodide: Standby</span>
+        </div>
+      </div>
+
+      <div class="solver-split">
+        <div class="card glass-card problem-pane">
+          <div class="card-header">
+            <h2 id="prob-title">Select a problem</h2>
+            <span id="prob-difficulty" class="pill pill-gold">EASY</span>
+          </div>
+          <p id="prob-desc" class="prob-desc"></p>
+
+          <div class="spec-block">
+            <h3>Rules</h3>
+            <ul id="prob-rules" class="bullet-list"></ul>
+          </div>
+          <div class="spec-block">
+            <h3>Constraints</h3>
+            <ul id="prob-constraints" class="bullet-list"></ul>
+          </div>
+          <div class="spec-block">
+            <h3>Examples</h3>
+            <div id="prob-examples" class="examples-box"></div>
+          </div>
+
+          <div class="row-actions">
+            <button id="prob-hint-btn" class="btn btn-ghost" type="button">Toggle Hint</button>
+            <button id="prob-solution-btn" class="btn btn-gold-outline" type="button">Show Solution &amp; Big-O</button>
+            <button id="prob-explain-btn" class="btn btn-ghost" type="button">Explain Concept</button>
+          </div>
+          <div id="prob-hint-box" class="hint-box hidden"></div>
+          <div id="prob-solution-box" class="solution-box hidden"></div>
+        </div>
+
+        <div class="card glass-card editor-pane">
+          <div class="card-header">
+            <div class="ide-title-row">
+              <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+              <h2>solution.py</h2>
+            </div>
+            <div class="toolbar-group">
+              <button id="reset-code-btn" class="btn btn-ghost" type="button">Reset</button>
+              <button id="run-samples-btn" class="btn btn-gold-outline" type="button">Run Samples</button>
+              <button id="submit-code-btn" class="btn btn-gold" type="button">Submit Hidden Tests</button>
+              <button id="review-code-btn" class="btn btn-storm" type="button">Review My Code</button>
+            </div>
+          </div>
+
+          <div class="editor-shell">
+            <pre id="line-numbers" class="line-numbers" aria-hidden="true">1</pre>
+            <textarea id="code-editor" class="code-editor" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+          </div>
+
+          <div class="console-panel">
+            <div class="card-header">
+              <h3>Test Diff Console</h3>
+              <span id="console-summary" class="pill pill-muted">Ready</span>
+            </div>
+            <div id="console-output" class="console-output">Run samples or submit to inspect structured expected vs. actual test diffs.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: LLM BRAIN & FREE VOICE STUDIO -->
+    <section id="tab-brain" class="panel" role="tabpanel">
+      <div class="split-grid">
+        <div class="card glass-card">
+          <div class="card-header">
+            <div>
+              <h2>LLM Brain — Explain Like I'm New</h2>
+              <p class="subtitle">Simple English, concrete analogy, tiny example, and check question</p>
+            </div>
+            <span class="pill pill-muted">Zero-Cost Voice</span>
+          </div>
+
+          <div class="preset-chips" id="brain-presets">
+            <span class="muted">Loading your learned &amp; asked concepts...</span>
+          </div>
+
+          <input id="brain-topic-input" class="input" type="text" placeholder="Concept or topic (e.g., Python lists, SQL joins, RAG, Redis)" />
+          <textarea id="brain-question-input" class="textarea" rows="5" placeholder="Ask in plain English — or press Ctrl+Space to dictate with auto filler-word cleanup..."></textarea>
+
+          <div class="voice-bar">
+            <button id="voice-mic-btn" class="btn btn-gold-outline" type="button">Start Dictation</button>
+            <div id="voice-wave" class="voice-wave" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <span id="voice-status" class="muted">Web Speech API ($0)</span>
+          </div>
+
+          <div class="row-actions">
+            <button id="brain-explain-btn" class="btn btn-gold" type="button">Explain Simply</button>
+          </div>
+        </div>
+
+        <div class="card glass-card">
+          <div class="card-header">
+            <h2>Simple-English Breakdown</h2>
+            <span id="brain-source-pill" class="pill pill-muted">Waiting</span>
+          </div>
+          <div id="brain-output" class="brain-output">
+            <div class="empty-state">
+              <h3>Ask anything or click a preset</h3>
+              <p class="muted">Every answer is structured into 4 bite-sized cards so complex AI &amp; FDE concepts click immediately.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="split-grid">
+        <div class="card glass-card">
+          <div class="card-header">
+            <div>
+              <h2>Gemini Live — Real-Time Voice Tutor</h2>
+              <p class="subtitle">Direct browser WebSocket via Vercel Ephemeral Token (Free Tier)</p>
+            </div>
+            <span id="live-status-pill" class="pill pill-muted">Standby</span>
+          </div>
+          <div class="row-actions">
+            <button id="live-call-btn" class="btn btn-gold" type="button">Start Gemini Live Call</button>
+          </div>
+          <div id="live-transcript-box" class="console-output mt-12">Click Start Gemini Live Call to speak in real time with barge-in support.</div>
+        </div>
+
+        <div class="card glass-card">
+          <div class="card-header">
+            <div>
+              <h2>Screenshot &amp; Diagram Explainer</h2>
+              <p class="subtitle">Upload notes or architecture diagrams (Gemini 3.8 Flash · Free Tier)</p>
+            </div>
+            <span class="pill pill-gold">Multimodal</span>
+          </div>
+          <input id="vision-file-input" class="input" type="file" accept="image/*" />
+          <input id="vision-prompt-input" class="input" type="text" placeholder="What should I explain in this image?" value="Explain this diagram simply and make a flashcard." />
+          <div class="row-actions">
+            <button id="vision-analyze-btn" class="btn btn-gold-outline" type="button">Analyze Image</button>
+          </div>
+          <pre id="vision-output" class="console-output mt-10 pre-wrap">Upload any image to extract a simple-English explanation and flashcard.</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: CURATED LEARNING HUB -->
+    <section id="tab-hub" class="panel" role="tabpanel">
+      <div class="card glass-card">
+        <div class="code-toolbar">
+          <div>
+            <h2>Curated Learning Hub (Basics → Advanced)</h2>
+            <p class="subtitle">Official docs, GeeksforGeeks tutorials, and deep-dive courses across 11 core AI &amp; FDE topics</p>
+          </div>
+          <div class="toolbar-group">
+            <select id="hub-topic-filter" class="select">
+              <option value="">All Topics (11)</option>
+            </select>
+            <select id="hub-level-filter" class="select">
+              <option value="">All Levels</option>
+              <option value="basics">Basics</option>
+              <option value="intermediate">Intermediate</option>
+              <option value="advanced">Advanced</option>
+            </select>
+            <input id="hub-search-input" class="input hub-search" type="text" placeholder="Search topic, GeeksforGeeks, docs..." />
+          </div>
+        </div>
+        <div id="hub-grid" class="concepts-grid"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FLOATING GEMINI AI TUTOR CHATBOT (AVAILABLE ON EVERY TAB) -->
+  <button id="gemini-chat-fab" class="chat-fab" type="button" aria-label="Open Gemini AI Tutor Chat">
+    <span class="chat-fab-dot"></span>
+    <span>Ask Gemini Tutor</span>
+  </button>
+
+  <section id="gemini-chat-panel" class="chat-panel hidden" aria-label="Gemini AI Tutor Chatbot">
+    <div class="chat-header">
+      <div>
+        <span class="badge-mind">LIVE DOUBT SOLVER</span>
+        <h3>Gemini Tutor Chatbot</h3>
+      </div>
+      <div class="toolbar-group">
+        <button id="chat-clear-btn" class="btn btn-ghost" type="button" title="Clear chat">Clear</button>
+        <button id="chat-close-btn" class="btn btn-ghost" type="button" aria-label="Close chat">✕</button>
+      </div>
+    </div>
+
+    <div id="chat-context-pill" class="chat-context-bar">Context: General Study Mode</div>
+
+    <div id="chat-messages" class="chat-messages">
+      <div class="chat-msg bot">
+        Hi! I'm your live Gemini Tutor. Ask any doubt while reading notes, solving Python problems, or after analyzing a web link!
+      </div>
+    </div>
+
+    <div class="chat-quick-chips">
+      <button class="chip-btn chat-chip" type="button" data-prompt="Explain this concept in the simplest possible English with a real-life analogy.">Explain Simply</button>
+      <button class="chip-btn chat-chip" type="button" data-prompt="Give me a tiny Python 3 code example for this.">Python Example</button>
+      <button class="chip-btn chat-chip" type="button" data-prompt="Ask me 1 quick question to test if I understood this.">Test Me</button>
+    </div>
+
+    <div class="chat-input-row">
+      <input id="chat-input" class="input chat-input" type="text" placeholder="Ask any doubt (Enter to send)..." />
+      <button id="chat-send-btn" class="btn btn-gold" type="button">Send</button>
+    </div>
+  </section>
+</body>
+</html>

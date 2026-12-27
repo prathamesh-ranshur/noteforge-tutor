@@ -1,0 +1,50 @@
+{
+  "id": "medium_group_anagrams",
+  "title": "Group Anagrams (String & Array)",
+  "difficulty": "medium",
+  "topic": "Strings, Arrays & Grouping",
+  "description": "Write a function `group_anagrams(words: list[str]) -> list[list[str]]` that groups words that are anagrams of each other. Sort each group alphabetically and sort the list of groups by each group's first word.",
+  "function_name": "group_anagrams",
+  "starter_code": "def group_anagrams(words: list[str]) -> list[list[str]]:\n    # Group anagrams, sort each group, and sort groups by first word\n    pass\n",
+  "rules": [
+    "Two words are anagrams if they contain the exact same characters in any order.",
+    "Sort the words inside each group in ascending alphabetical order.",
+    "Sort the outer list of groups by the first word in each group."
+  ],
+  "constraints": [
+    "1 <= len(words) <= 5,000",
+    "Each word contains lowercase English letters (or may be empty)."
+  ],
+  "examples": [
+    {
+      "input": {"words": ["eat", "tea", "tan", "ate", "nat", "bat"]},
+      "output": [["ate", "eat", "tea"], ["bat"], ["nat", "tan"]],
+      "explanation": "Words with the same sorted letters are grouped together, then sorted cleanly."
+    }
+  ],
+  "hint": "Use a dictionary keyed by `''.join(sorted(word))` to collect each anagram group, then sort every group and sort the final list.",
+  "sample_tests": [
+    {
+      "name": "standard_anagram_groups",
+      "input": {"words": ["eat", "tea", "tan", "ate", "nat", "bat"]},
+      "expected": [["ate", "eat", "tea"], ["bat"], ["nat", "tan"]]
+    },
+    {
+      "name": "single_empty_string",
+      "input": {"words": [""]},
+      "expected": [[""]]
+    }
+  ],
+  "hidden_tests": [
+    {
+      "name": "longer_words",
+      "input": {"words": ["listen", "silent", "enlist", "hello"]},
+      "expected": [["enlist", "listen", "silent"], ["hello"]]
+    },
+    {
+      "name": "duplicate_words_preserved",
+      "input": {"words": ["a", "b", "a"]},
+      "expected": [["a", "a"], ["b"]]
+    }
+  ]
+}

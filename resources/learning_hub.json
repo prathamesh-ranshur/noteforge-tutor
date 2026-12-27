@@ -1,0 +1,314 @@
+{
+  "title": "NoteForge Learning Hub — Basics to Advanced",
+  "description": "Curated official docs, GeeksforGeeks tutorials, and hands-on courses across Python, GenAI, Agentic AI, FDE, Redis, ChromaDB, SQL, Vercel, Render, Streamlit, and LLMs.",
+  "topics": [
+    {
+      "id": "python",
+      "name": "Python Docs",
+      "category": "Core Language",
+      "resources": [
+        {
+          "title": "The Official Python 3 Tutorial",
+          "url": "https://docs.python.org/3/tutorial/index.html",
+          "provider": "Python.org",
+          "level": "basics-to-advanced",
+          "summary": "Official Python 3 reference covering data structures, modules, OOP, generators, and standard library."
+        },
+        {
+          "title": "Learn Python Basics",
+          "url": "https://www.geeksforgeeks.org/python/python-basics/",
+          "provider": "GeeksforGeeks",
+          "level": "basics",
+          "summary": "Beginner-friendly walkthrough of variables, data types, loops, functions, and core Python syntax."
+        },
+        {
+          "title": "Free Python Course for Beginners",
+          "url": "https://www.geeksforgeeks.org/blogs/free-python-course-for-beginners/",
+          "provider": "GeeksforGeeks",
+          "level": "intermediate",
+          "summary": "Structured path from Python fundamentals into data science, web frameworks, and AI tooling."
+        }
+      ]
+    },
+    {
+      "id": "genai",
+      "name": "Generative AI",
+      "category": "AI Engineering",
+      "resources": [
+        {
+          "title": "Generative AI Tutorial",
+          "url": "https://www.geeksforgeeks.org/artificial-intelligence/generative-ai-tutorial/",
+          "provider": "GeeksforGeeks",
+          "level": "basics-to-advanced",
+          "summary": "End-to-end guide covering transformers, prompting, RAG, vector DBs, fine-tuning, and deployment."
+        },
+        {
+          "title": "Roadmap to Generative AI",
+          "url": "https://www.geeksforgeeks.org/artificial-intelligence/roadmap-to-generative-ai-a-comprehensive-guide-for-beginners/",
+          "provider": "GeeksforGeeks",
+          "level": "basics",
+          "summary": "Step-by-step beginner roadmap from ML foundations to LangChain, embeddings, and LlamaIndex."
+        },
+        {
+          "title": "LangChain Tutorial",
+          "url": "https://www.geeksforgeeks.org/data-science/langchain-tutorial/",
+          "provider": "GeeksforGeeks",
+          "level": "intermediate",
+          "summary": "Hands-on tutorial on chains, prompt templates, memory, RAG pipelines, LangGraph, and LangSmith."
+        }
+      ]
+    },
+    {
+      "id": "agentic_ai",
+      "name": "Agentic AI",
+      "category": "AI Engineering",
+      "resources": [
+        {
+          "title": "Agentic AI Tutorial",
+          "url": "https://www.geeksforgeeks.org/artificial-intelligence/agentic-ai-tutorial/",
+          "provider": "GeeksforGeeks",
+          "level": "basics-to-advanced",
+          "summary": "Covers agent architectures, memory, tool use, MCP, multi-agent collaboration, and Agentic RAG."
+        },
+        {
+          "title": "Building AI Agents using LangChain and LangGraph",
+          "url": "https://www.geeksforgeeks.org/artificial-intelligence/building-ai-agents-using-langchain-and-langgraph/",
+          "provider": "GeeksforGeeks",
+          "level": "intermediate",
+          "summary": "Practical Python walkthrough for building stateful graph-based AI agents with memory."
+        },
+        {
+          "title": "Building Effective AI Agents",
+          "url": "https://www.anthropic.com/research/building-effective-agents",
+          "provider": "Anthropic Engineering",
+          "level": "advanced",
+          "summary": "Production blueprint contrasting workflows vs. autonomous agents, routing, and tool design."
+        },
+        {
+          "title": "Demystifying Evals for AI Agents",
+          "url": "https://www.anthropic.com/research/demystifying-evals-for-ai-agents",
+          "provider": "Anthropic Research",
+          "level": "advanced",
+          "summary": "How to design reliable task graders, balanced test sets, and automated agent evaluations."
+        }
+      ]
+    },
+    {
+      "id": "fde",
+      "name": "FDE (Forward Deployed Engineer)",
+      "category": "Career & Systems",
+      "resources": [
+        {
+          "title": "Forward Deployed Engineer Guide & Roadmap",
+          "url": "https://nareshit.com/free-resources/forward-deployed-engineer-ebook",
+          "provider": "NareshIT",
+          "level": "basics",
+          "summary": "Overview of FDE workflows: customer discovery, Python/SQL/Git, RAG, Docker, and production troubleshooting."
+        },
+        {
+          "title": "Palantir AI FDE Overview & AIP Workflows",
+          "url": "https://palantir.com/docs/foundry/ai-fde/overview/",
+          "provider": "Palantir Docs",
+          "level": "intermediate",
+          "summary": "Official documentation on FDE data pipelines, ontology engineering, AIP evals, and customer deployments."
+        },
+        {
+          "title": "Harness Design for Long-Running Apps",
+          "url": "https://www.anthropic.com/research/harness-design-long-running-apps",
+          "provider": "Anthropic Research",
+          "level": "advanced",
+          "summary": "Deep dive into planner-generator-evaluator loops and sprint contracts for production AI software."
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "name": "Redis",
+      "category": "Data & Caching",
+      "resources": [
+        {
+          "title": "Redis Official Docs",
+          "url": "https://redis.io/docs/latest/",
+          "provider": "Redis.io",
+          "level": "basics-to-advanced",
+          "summary": "Authoritative reference for Redis caching, data structures, streams, pub/sub, and vector search."
+        },
+        {
+          "title": "Redis Quick Starts & GenAI Guides",
+          "url": "https://redis.io/docs/latest/develop/get-started/",
+          "provider": "Redis.io",
+          "level": "basics",
+          "summary": "Fast hands-on guides for Redis data types, hybrid search, and RAG memory."
+        },
+        {
+          "title": "Redis Introduction (with Python)",
+          "url": "https://www.geeksforgeeks.org/system-design/introduction-to-redis-server/",
+          "provider": "GeeksforGeeks",
+          "level": "basics",
+          "summary": "Clear explanation of Redis caching, TTL, LRU/LFU eviction, RDB/AOF persistence, and Python examples."
+        },
+        {
+          "title": "Complete Guide to Redis Commands",
+          "url": "https://www.geeksforgeeks.org/system-design/complete-guide-to-redis-commands/",
+          "provider": "GeeksforGeeks",
+          "level": "intermediate",
+          "summary": "Command cheat sheet for strings, lists, sets, hashes, pub/sub, and persistence."
+        }
+      ]
+    },
+    {
+      "id": "chromadb",
+      "name": "ChromaDB",
+      "category": "Vector Databases",
+      "resources": [
+        {
+          "title": "Chroma Docs — Getting Started",
+          "url": "https://docs.trychroma.com/docs/overview/getting-started",
+          "provider": "Chroma",
+          "level": "basics",
+          "summary": "Official quickstart for creating collections, embedding documents, and running semantic queries in Python."
+        },
+        {
+          "title": "Introduction to ChromaDB",
+          "url": "https://www.geeksforgeeks.org/nlp/introduction-to-chromadb/",
+          "provider": "GeeksforGeeks",
+          "level": "basics",
+          "summary": "Explains ChromaDB's tenant/database/collection hierarchy, HNSW indexing, and RAG integration."
+        },
+        {
+          "title": "How to Setup and Use a Vector Database",
+          "url": "https://www.geeksforgeeks.org/artificial-intelligence/how-to-setup-and-use-a-vector-database/",
+          "provider": "GeeksforGeeks",
+          "level": "intermediate",
+          "summary": "Step-by-step persistent ChromaDB and FAISS vector search setup with metadata filtering."
+        }
+      ]
+    },
+    {
+      "id": "sql",
+      "name": "SQL",
+      "category": "Databases",
+      "resources": [
+        {
+          "title": "SQLBolt — Interactive SQL Lessons",
+          "url": "https://sqlbolt.com/",
+          "provider": "SQLBolt",
+          "level": "basics",
+          "summary": "Interactive in-browser SQL exercises covering SELECT, JOINs, aggregates, and schema design."
+        },
+        {
+          "title": "SQL Course Overview (Fundamentals)",
+          "url": "https://www.geeksforgeeks.org/sql/week-1-sql-course-overview/",
+          "provider": "GeeksforGeeks",
+          "level": "basics",
+          "summary": "Structured SQL foundations covering DDL, DML, filtering, sorting, and operators."
+        },
+        {
+          "title": "PostgreSQL Tutorial (Basics to Advanced)",
+          "url": "https://www.geeksforgeeks.org/postgresql/postgresql-tutorial/",
+          "provider": "GeeksforGeeks",
+          "level": "intermediate",
+          "summary": "Comprehensive guide to joins, subqueries, CTEs, indexes, JSONB, transactions, and triggers."
+        }
+      ]
+    },
+    {
+      "id": "vercel",
+      "name": "Vercel",
+      "category": "Cloud Deployment",
+      "resources": [
+        {
+          "title": "Getting Started with Vercel",
+          "url": "https://vercel.com/docs/getting-started-with-vercel",
+          "provider": "Vercel Docs",
+          "level": "basics-to-advanced",
+          "summary": "Official guide to Vercel CLI, GitHub auto-deploys, preview environments, env vars, and serverless functions."
+        }
+      ]
+    },
+    {
+      "id": "render",
+      "name": "Render",
+      "category": "Cloud Deployment",
+      "resources": [
+        {
+          "title": "Render Docs & Quickstarts",
+          "url": "https://render.com/docs",
+          "provider": "Render Docs",
+          "level": "basics-to-advanced",
+          "summary": "Official docs for deploying FastAPI/Python web services, Postgres, Redis-compatible Key Value, and Blueprints."
+        }
+      ]
+    },
+    {
+      "id": "streamlit",
+      "name": "Streamlit",
+      "category": "Python UI",
+      "resources": [
+        {
+          "title": "Streamlit Official Documentation",
+          "url": "https://docs.streamlit.io/",
+          "provider": "Streamlit Docs",
+          "level": "basics-to-advanced",
+          "summary": "Full API reference, layout guides, caching, session state, and Community Cloud deployment."
+        },
+        {
+          "title": "Get Started with Streamlit (30 Days Challenge)",
+          "url": "https://docs.streamlit.io/get-started",
+          "provider": "Streamlit Docs",
+          "level": "basics",
+          "summary": "Step-by-step installation, fundamentals, and the free 30 Days of Streamlit hands-on challenge."
+        },
+        {
+          "title": "A Beginner's Guide to Streamlit",
+          "url": "https://www.geeksforgeeks.org/python/a-beginners-guide-to-streamlit/",
+          "provider": "GeeksforGeeks",
+          "level": "basics",
+          "summary": "Clear Python examples for widgets, file uploaders, DataFrames, columns, and sidebars."
+        },
+        {
+          "title": "Streamlit Complete Setup Guide",
+          "url": "https://www.geeksforgeeks.org/python/streamlit-introduction-and-setup/",
+          "provider": "GeeksforGeeks",
+          "level": "basics",
+          "summary": "Virtual environment setup, installation, and building your first interactive Streamlit dashboard."
+        }
+      ]
+    },
+    {
+      "id": "llm",
+      "name": "LLMs (Large Language Models)",
+      "category": "AI Engineering",
+      "resources": [
+        {
+          "title": "The Official Hugging Face LLM Course",
+          "url": "https://huggingface.co/learn/llm-course/chapter1/1",
+          "provider": "Hugging Face",
+          "level": "basics-to-advanced",
+          "summary": "12-chapter free course covering Transformers, tokenizers, datasets, fine-tuning, and reasoning models."
+        },
+        {
+          "title": "Deep Dive into LLMs like ChatGPT",
+          "url": "https://www.youtube.com/watch?v=7xTGNNLPyMI",
+          "provider": "Andrej Karpathy",
+          "level": "basics",
+          "summary": "Intuitive visual walkthrough of pre-training, tokenization, SFT post-training, and RL."
+        },
+        {
+          "title": "The Large Language Model Course (Maxime Labonne)",
+          "url": "https://huggingface.co/blog/mlabonne/llm-course",
+          "provider": "Hugging Face Blog",
+          "level": "intermediate",
+          "summary": "Curated LLM Scientist & LLM Engineer track covering decoding, quantization, and fine-tuning."
+        },
+        {
+          "title": "Neural Networks: Zero to Hero",
+          "url": "https://karpathy.ai/zero-to-hero.html",
+          "provider": "Andrej Karpathy",
+          "level": "advanced",
+          "summary": "Build autograd, language models, and GPT from scratch in Python and PyTorch."
+        }
+      ]
+    }
+  ]
+}

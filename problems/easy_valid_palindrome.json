@@ -1,0 +1,50 @@
+{
+  "id": "easy_valid_palindrome",
+  "title": "Valid Palindrome (String)",
+  "difficulty": "easy",
+  "topic": "Strings & Two Pointers",
+  "description": "Write a function `is_palindrome(text: str) -> bool` that returns `True` if `text` reads the same forward and backward after converting to lowercase and keeping only alphanumeric characters.",
+  "function_name": "is_palindrome",
+  "starter_code": "def is_palindrome(text: str) -> bool:\n    # Keep only alphanumeric characters in lowercase and check palindrome\n    pass\n",
+  "rules": [
+    "Ignore spaces, punctuation, and symbols.",
+    "Comparison is case-insensitive (`'A'` matches `'a'`).",
+    "An empty string or string with no alphanumeric characters counts as a palindrome (`True`)."
+  ],
+  "constraints": [
+    "0 <= len(text) <= 50,000",
+    "Pure Python 3 — use `.isalnum()` and `.lower()`."
+  ],
+  "examples": [
+    {
+      "input": {"text": "A man, a plan, a canal: Panama"},
+      "output": true,
+      "explanation": "Cleaned string is 'amanaplanacanalpanama', which is a palindrome."
+    }
+  ],
+  "hint": "Build `cleaned = ''.join(ch.lower() for ch in text if ch.isalnum())` and compare `cleaned == cleaned[::-1]`.",
+  "sample_tests": [
+    {
+      "name": "classic_sentence",
+      "input": {"text": "A man, a plan, a canal: Panama"},
+      "expected": true
+    },
+    {
+      "name": "not_palindrome",
+      "input": {"text": "race a car"},
+      "expected": false
+    }
+  ],
+  "hidden_tests": [
+    {
+      "name": "whitespace_only",
+      "input": {"text": "   "},
+      "expected": true
+    },
+    {
+      "name": "mixed_punctuation_and_case",
+      "input": {"text": "No 'x' in Nixon"},
+      "expected": true
+    }
+  ]
+}
