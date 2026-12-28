@@ -40,8 +40,8 @@ TOPIC_WEB_SOURCES: dict[str, list[str]] = {
     ],
     "agentic_ai": [
         "https://ai.google.dev/gemini-api/docs/function-calling",
-        "https://langchain-ai.github.io/langgraph/concepts/agentic_concepts/",
-        "https://modelcontextprotocol.io/introduction",
+        "https://langchain-ai.github.io/langgraph/concepts/",
+        "https://modelcontextprotocol.io/docs/2026-07-28/getting-started/intro",
     ],
     "fde": [
         "https://fastapi.tiangolo.com/tutorial/security/",
@@ -51,12 +51,12 @@ TOPIC_WEB_SOURCES: dict[str, list[str]] = {
     "redis": [
         "https://redis.io/docs/latest/develop/data-types/",
         "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/",
-        "https://redis.io/docs/latest/develop/use/patterns/distributed-locks/",
+        "https://redis.io/docs/latest/develop/clients/patterns/distributed-locks/",
     ],
     "chromadb": [
         "https://docs.trychroma.com/docs/overview/getting-started",
+        "https://docs.trychroma.com/docs/overview/introduction",
         "https://docs.trychroma.com/docs/querying-collections/query-and-get",
-        "https://docs.trychroma.com/docs/querying-collections/metadata-filtering",
     ],
     "sql": [
         "https://www.postgresql.org/docs/current/indexes-types.html",
@@ -66,17 +66,17 @@ TOPIC_WEB_SOURCES: dict[str, list[str]] = {
     ],
     "vercel": [
         "https://vercel.com/docs/functions",
-        "https://vercel.com/docs/projects/project-configuration",
-        "https://vercel.com/docs/edge-network/caching",
+        "https://vercel.com/docs/caching",
+        "https://vercel.com/docs/caching/cdn-cache",
     ],
     "render": [
-        "https://render.com/docs/web-services",
-        "https://render.com/docs/blueprint-spec",
-        "https://render.com/docs/disks",
+        "https://render.com/docs/web-services.md",
+        "https://render.com/docs/blueprint-spec.md",
+        "https://render.com/docs/disks.md",
     ],
     "streamlit": [
         "https://docs.streamlit.io/develop/concepts/architecture/caching",
-        "https://docs.streamlit.io/develop/concepts/architecture/session-state",
+        "https://docs.streamlit.io/develop/api-reference/caching-and-state/st.session_state",
         "https://docs.streamlit.io/develop/concepts/architecture/fragments",
     ],
     "llm": [
@@ -247,7 +247,13 @@ async def _call_gemini_for_questions(
         "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
     }
 
-    models_to_try = [settings.gemini_fast_model, settings.gemini_vision_model, "gemini-2.5-flash"]
+    models_to_try = [
+        settings.gemini_fast_model,
+        settings.gemini_vision_model,
+        "gemini-3.6-flash",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+    ]
     seen_models: list[str] = []
     for m in models_to_try:
         if m and m not in seen_models:
@@ -264,7 +270,7 @@ async def _call_gemini_for_questions(
                     headers={"x-goog-api-key": settings.google_api_key},
                     json=payload,
                 )
-                if resp.status_code in {429, 500, 502, 503, 504}:
+                if resp.status_code in {404, 429, 500, 502, 503, 504}:
                     last_err = f"{model_name} HTTP {resp.status_code}"
                     logger.warning(
                         "web_sync transient error model=%s status=%d latency_ms=%.1f",
@@ -334,11 +340,25 @@ async def sync_web_questions_for_topic(
 
     urls = TOPIC_WEB_SOURCES[topic_key]
     cursor = stats["sync_cursor"] % len(urls)
-    target_url = custom_url.strip() or urls[cursor]
+    candidates = (
+        [custom_url.strip()]
+        if custom_url.strip()
+        else [urls[(cursor + i) % len(urls)] for i in range(min(2, len(urls)))]
+    )
 
-    title, web_text = await fetch_live_web_text(target_url)
-    if len(web_text) < 120:
-        raise RuntimeError(f"Fetched page '{target_url}' had too little readable content.")
+    target_url, title, web_text = "", "", ""
+    last_fetch_err = ""
+    for cand in candidates:
+        try:
+            t_title, t_text = await fetch_live_web_text(cand)
+            if len(t_text) >= 120:
+                target_url, title, web_text = cand, t_title, t_text
+                break
+            last_fetch_err = f"Too little text from {cand}"
+        except Exception as exc:
+            last_fetch_err = f"{cand}: {exc}"
+    if not web_text:
+        raise RuntimeError(f"Could not fetch live doc ({last_fetch_err})")
 
     raw_questions, used_model = await _call_gemini_for_questions(
         topic=topic_key,

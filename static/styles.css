@@ -1006,7 +1006,7 @@ kbd {
 .chat-input { margin-bottom: 0; flex: 1; }
 
 /* Built-in Quiz & Technical Interview Arena */
-.qa-filter-grid { display: grid; grid-template-columns: 2fr 1.2fr 1.1fr 1.1fr 90px; gap: 10px; align-items: center; }
+.qa-filter-grid { display: grid; grid-template-columns: 2fr 1.2fr 1.1fr 1.1fr auto; gap: 10px; align-items: center; }
 .qa-query, .qa-count { margin-bottom: 0; }
 .nav-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .nav-pill {
@@ -1427,3 +1427,10 @@ body {
 }
 
 .qa-sync-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 0.9rem; }
+.qa-count-wrap { display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.qa-count-label { font-size: 0.82rem; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.qa-count-wrap .qa-count { width: 52px; border: 0; background: transparent; padding: 8px 2px; text-align: center; }
+.qa-timer-right { margin-left: auto; }
+.qa-progress-head { display: flex; justify-content: flex-end; font-size: 0.8rem; margin-bottom: 4px; }
+.qa-inline-code { padding: 1px 6px; border-radius: 5px; background: rgba(15, 23, 42, 0.08); font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.92em; }
+.qa-meta-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }

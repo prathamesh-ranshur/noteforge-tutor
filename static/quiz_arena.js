@@ -23,6 +23,25 @@
     return `${m}:${s}`;
   }
 
+  function appendFormattedText(parent, rawText) {
+    const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    String(rawText || "").split(tokenRe).forEach((part) => {
+      if (!part) return;
+      if (part.startsWith("**") && part.endsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.textContent = part.slice(2, -2);
+        parent.appendChild(strong);
+      } else if (part.startsWith("`") && part.endsWith("`")) {
+        const code = document.createElement("code");
+        code.className = "qa-inline-code";
+        code.textContent = part.slice(1, -1);
+        parent.appendChild(code);
+      } else {
+        parent.appendChild(document.createTextNode(part));
+      }
+    });
+  }
+
   function stopTimer() {
     if (arena.timerId) {
       clearInterval(arena.timerId);
@@ -86,7 +105,6 @@
         count,
         query,
         interview_mode: interviewMode,
-        auto_web_sync: Boolean($("qa-auto-web-sync")?.checked),
       }),
     });
     const data = await resp.json();
@@ -112,6 +130,7 @@
     startTimer();
     renderNavigator();
     renderCurrentQuestion();
+    setTimeout(loadBankMeta, 4500);
   }
 
   function renderNavigator() {
@@ -136,6 +155,13 @@
       nav.appendChild(btn);
     });
 
+    const answeredCount = arena.questions.filter((q) => {
+      const a = arena.answers[q.id];
+      return a !== undefined && a !== "" && (!Array.isArray(a) || a.length > 0);
+    }).length;
+    if ($("qa-progress-label")) {
+      $("qa-progress-label").textContent = `${answeredCount} / ${arena.questions.length} answered`;
+    }
     const pct = Math.round(((arena.currentIndex + 1) / arena.questions.length) * 100);
     if ($("qa-progress-fill")) $("qa-progress-fill").style.width = `${pct}%`;
   }
@@ -156,14 +182,26 @@
     const leftMeta = document.createElement("span");
     leftMeta.className = "muted";
     leftMeta.textContent = `${modeTag}Question ${arena.currentIndex + 1} of ${arena.questions.length} · ${q.topic_name} (${q.subtopic})`;
+    const badgeGroup = document.createElement("span");
+    badgeGroup.className = "qa-meta-badges";
     const rightMeta = document.createElement("span");
     rightMeta.className = "pill pill-gold";
     rightMeta.textContent = `${q.difficulty.toUpperCase()} · ${q.type.toUpperCase()}`;
-    meta.append(leftMeta, rightMeta);
+    badgeGroup.appendChild(rightMeta);
+    if (q.web_synced && q.source_url && /^https?:\/\//i.test(q.source_url)) {
+      const srcLink = document.createElement("a");
+      srcLink.className = "pill pill-muted";
+      srcLink.href = q.source_url;
+      srcLink.target = "_blank";
+      srcLink.rel = "noopener noreferrer";
+      srcLink.textContent = "Live Web ↗";
+      badgeGroup.appendChild(srcLink);
+    }
+    meta.append(leftMeta, badgeGroup);
 
-    const qText = document.createElement("pre");
+    const qText = document.createElement("div");
     qText.className = "qa-question-text";
-    qText.textContent = q.question;
+    appendFormattedText(qText, q.question);
 
     wrap.append(meta, qText);
 
@@ -481,9 +519,7 @@
 
     panel.append(summary, recBox, breakdown, revHeader, revList);
     panel.scrollIntoView({ behavior: "smooth" });
-    if ($("qa-auto-web-sync")?.checked && r.recommended_sync_topic) {
-      syncLiveWebQuestions(r.recommended_sync_topic, true);
-    }
+    setTimeout(loadBankMeta, 4500);
   }
 
   const mockState = {
@@ -727,49 +763,10 @@
     panel.scrollIntoView({ behavior: "smooth" });
   }
 
-  async function syncLiveWebQuestions(overrideTopic = null, silent = false) {
-    const btn = $("qa-web-sync-btn");
-    const banner = $("qa-notice-banner");
-    const topic = overrideTopic || $("qa-topic-select")?.value || "all";
-    const diffRaw = $("qa-difficulty-select")?.value || "mixed";
-    const difficulty = diffRaw === "mixed" ? "adaptive" : diffRaw;
-    if (!silent && btn) {
-      btn.disabled = true;
-      btn.textContent = "Syncing Live Web...";
-    }
-    try {
-      const resp = await fetch("/quiz/bank/web-sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topic, difficulty, batch_size: 8 }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.detail || "Web sync failed");
-      await loadBankMeta();
-      if (!silent && banner) {
-        banner.textContent = data.status === "synced"
-          ? `Live Web Sync complete: +${data.added_count} new ${data.topic_name} questions (${data.target_difficulty} tier) fetched from ${data.source_url}`
-          : (data.message || "Web sync completed.");
-        banner.classList.remove("hidden");
-      }
-    } catch (err) {
-      if (!silent && banner) {
-        banner.textContent = `Web sync error: ${err.message}`;
-        banner.classList.remove("hidden");
-      }
-    } finally {
-      if (!silent && btn) {
-        btn.disabled = false;
-        btn.textContent = "Sync Live Web Questions";
-      }
-    }
-  }
-
   document.addEventListener("DOMContentLoaded", () => {
     loadBankMeta();
     $("qa-start-btn")?.addEventListener("click", () => startBankQuiz(false));
     $("qa-interview-btn")?.addEventListener("click", () => startBankQuiz(true));
-    $("qa-web-sync-btn")?.addEventListener("click", () => syncLiveWebQuestions(null, false));
     $("qa-mock-btn")?.addEventListener("click", startMockInterview);
     $("mock-submit-btn")?.addEventListener("click", submitMockInterview);
     $("mock-cancel-btn")?.addEventListener("click", () => {

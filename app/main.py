@@ -6,7 +6,7 @@ import json
 import random
 from typing import Any, AsyncGenerator, Literal
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -640,23 +640,27 @@ def create_app() -> FastAPI:
                 detail=f"Real-time web question sync failed: {exc}",
             ) from exc
 
-    @application.post("/quiz/bank/generate")
-    async def quiz_bank_generate(req: BankQuizRequest) -> dict:
+    async def _silent_background_web_sync(topic_key: str, target_diff: str, batch_size: int = 6) -> None:
         live_settings = get_settings()
-        web_sync_info = None
-        if req.auto_web_sync and live_settings.google_api_key:
-            sync_topic = req.topic if req.topic != "all" else "python"
-            try:
-                web_sync_info = await sync_web_questions_for_topic(
-                    topic=sync_topic,
-                    db=application.state.db,
-                    settings=live_settings,
-                    target_difficulty="adaptive" if req.difficulty == "mixed" else req.difficulty,
-                    batch_size=min(10, max(5, req.count)),
-                )
-            except Exception:
-                web_sync_info = {"status": "fallback_to_bank"}
+        if not live_settings.google_api_key:
+            return
+        try:
+            if topic_key == "all":
+                topics = list(TOPIC_WEB_SOURCES.keys())
+                cursor_sum = sum(application.state.db.get_topic_stats(t)["sync_cursor"] for t in topics)
+                topic_key = topics[cursor_sum % len(topics)]
+            await sync_web_questions_for_topic(
+                topic=topic_key,
+                db=application.state.db,
+                settings=live_settings,
+                target_difficulty=target_diff,
+                batch_size=batch_size,
+            )
+        except Exception:
+            pass
 
+    @application.post("/quiz/bank/generate")
+    async def quiz_bank_generate(req: BankQuizRequest, background_tasks: BackgroundTasks) -> dict:
         result = generate_bank_quiz(
             topic=req.topic,
             difficulty=req.difficulty,
@@ -665,8 +669,12 @@ def create_app() -> FastAPI:
             query=req.query,
             interview_mode=req.interview_mode,
         )
-        if web_sync_info:
-            result["web_sync"] = web_sync_info
+        background_tasks.add_task(
+            _silent_background_web_sync,
+            req.topic,
+            "adaptive" if req.difficulty == "mixed" else req.difficulty,
+            6,
+        )
         return result
 
     @application.post("/quiz/bank/code-check")
@@ -687,7 +695,7 @@ def create_app() -> FastAPI:
         )
 
     @application.post("/quiz/bank/submit")
-    async def quiz_bank_submit(req: BankQuizSubmitRequest) -> dict:
+    async def quiz_bank_submit(req: BankQuizSubmitRequest, background_tasks: BackgroundTasks) -> dict:
         report = grade_and_analyze_quiz(
             answers=req.answers,
             question_ids=req.question_ids,
@@ -710,6 +718,8 @@ def create_app() -> FastAPI:
             )["topic"]
         report["topic_adaptive_stats"] = topic_updates
         report["recommended_sync_topic"] = weakest
+        if weakest:
+            background_tasks.add_task(_silent_background_web_sync, weakest, "adaptive", 6)
         return report
 
     @application.post("/mock-interview/start")

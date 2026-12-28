@@ -142,7 +142,7 @@
         <div class="card-header">
           <div>
             <h2>Quiz &amp; Technical Interview Arena</h2>
-            <p class="subtitle">Zero-API built-in question bank across 11 topics · Easy / Medium / Advanced · Mixed formats + 3-level hints</p>
+            <p class="subtitle">Adaptive Question Bank across 11 topics · Easy / Medium / Advanced · Auto-refreshes from official docs in the background</p>
           </div>
           <span id="qa-bank-pill" class="pill pill-gold">Built-in Question Bank</span>
         </div>
@@ -168,25 +168,24 @@
             <option value="interview">Conceptual Interview</option>
             <option value="scenario">Scenario-Based</option>
           </select>
-          <input id="qa-count-input" class="input qa-count" type="number" min="1" max="40" value="8" title="Number of questions (N)" />
+          <label class="qa-count-wrap" for="qa-count-input" title="Number of questions to generate (1–40)">
+            <span class="qa-count-label">Questions</span>
+            <input id="qa-count-input" class="input qa-count" type="number" min="1" max="40" value="8" />
+          </label>
         </div>
 
         <div class="row-actions mt-10">
           <button id="qa-start-btn" class="btn btn-gold" type="button">Start Custom Quiz</button>
-          <button id="qa-interview-btn" class="btn btn-gold-outline" type="button">Start Technical Interview Mode</button>
+          <button id="qa-interview-btn" class="btn btn-gold-outline" type="button">Technical Interview Mode</button>
           <button id="qa-mock-btn" class="btn btn-storm" type="button">Start 45-Min Mock Interview</button>
-          <button id="qa-web-sync-btn" class="btn btn-ghost" type="button">Sync Live Web Questions</button>
-          <label class="muted qa-sync-toggle">
-            <input id="qa-auto-web-sync" type="checkbox" checked />
-            Auto-Update from Web
-          </label>
-          <span id="qa-timer" class="pill pill-muted">00:00</span>
+          <span id="qa-timer" class="pill pill-muted qa-timer-right">00:00</span>
         </div>
 
         <div id="qa-notice-banner" class="banner hidden mt-12"></div>
 
         <div id="qa-active-workspace" class="hidden mt-12">
           <div class="quiz-progress-wrap">
+            <div class="qa-progress-head"><span id="qa-progress-label" class="muted">0 / 0 answered</span></div>
             <div class="progress-track progress-lg"><div id="qa-progress-fill" class="progress-fill"></div></div>
           </div>
           <div id="qa-nav-pills" class="nav-pills"></div>
