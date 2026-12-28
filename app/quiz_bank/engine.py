@@ -152,8 +152,9 @@ def generate_bank_quiz(
     count: int = 10,
     query: str = "",
     interview_mode: bool = False,
+    allow_repeats: bool = False,
 ) -> dict[str, Any]:
-    """Select non-repeating questions dynamically with adaptive difficulty & missed/unseen prioritization."""
+    """Select questions dynamically with adaptive difficulty & missed/unseen prioritization."""
     pool = list(get_question_bank())
 
     if topic and topic != "all":
@@ -202,15 +203,29 @@ def generate_bank_quiz(
             selected.append(q)
             seen_ids.add(q["id"])
 
+    repeated_count = 0
+    if allow_repeats and pool and len(selected) < count:
+        idx = 0
+        while len(selected) < count:
+            base = pool[idx % len(pool)]
+            repeated_count += 1
+            clone = dict(base)
+            clone["id"] = f"{base['id']}#r{repeated_count}"
+            selected.append(clone)
+            idx += 1
+
     notice = None
     if len(selected) == 0:
         notice = "No questions matched your exact filters/query. Try broadening the topic, difficulty, or keyword."
     elif len(selected) < count:
         notice = f"Found {len(selected)} unique matching question(s) out of {count} requested (duplicates are never repeated)."
+    elif repeated_count > 0:
+        notice = f"Memory Mode: repeated {repeated_count} question(s) from the matching pool to reach {count} total."
 
     return {
         "requested_count": count,
         "returned_count": len(selected),
+        "repeated_count": repeated_count,
         "interview_mode": interview_mode,
         "adaptive_summary": adaptive_label if use_adaptive else f"Fixed difficulty: {difficulty.upper()}",
         "notice": notice,
@@ -225,7 +240,8 @@ def run_bank_coding_question(
     max_output_bytes: int = 8192,
 ) -> dict[str, Any]:
     """Validate a built-in coding question against its predefined test cases inside the sandboxed runner."""
-    q = get_question_by_id(question_id)
+    base_qid = question_id.split("#r", 1)[0]
+    q = get_question_by_id(base_qid)
     if not q or q["type"] != "coding":
         return {"error": "Coding question not found.", "all_passed": False, "results": []}
 
@@ -268,7 +284,8 @@ def grade_and_analyze_quiz(
     raw_points = 0.0
 
     for qid in question_ids:
-        q = get_question_by_id(qid)
+        base_qid = qid.split("#r", 1)[0]
+        q = get_question_by_id(base_qid)
         if not q:
             continue
         user_ans = answers.get(qid)

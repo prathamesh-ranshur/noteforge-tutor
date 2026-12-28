@@ -158,6 +158,7 @@
           count,
           query,
           interview_mode: interviewMode,
+          allow_repeats: Boolean($("qa-allow-repeats")?.checked),
         }),
       });
       data = await resp.json();

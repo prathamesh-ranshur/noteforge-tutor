@@ -97,6 +97,7 @@ class BankQuizRequest(BaseModel):
     query: str = Field(default="", max_length=200)
     interview_mode: bool = False
     auto_web_sync: bool = False
+    allow_repeats: bool = False
 
 
 class WebQuizSyncRequest(BaseModel):
@@ -688,12 +689,24 @@ def create_app() -> FastAPI:
                 count=req.count,
                 query=req.query,
                 interview_mode=req.interview_mode,
+                allow_repeats=req.allow_repeats,
             )
         elif deficit > 0 and not live_settings.google_api_key:
-            result["notice"] = (
-                f"{result.get('notice') or ''} "
-                "(Live web sync skipped: GOOGLE_API_KEY not loaded in server environment.)"
-            ).strip()
+            if req.allow_repeats and result.get("returned_count", 0) > 0:
+                result = generate_bank_quiz(
+                    topic=req.topic,
+                    difficulty=req.difficulty,
+                    question_type=req.question_type,
+                    count=req.count,
+                    query=req.query,
+                    interview_mode=req.interview_mode,
+                    allow_repeats=True,
+                )
+            else:
+                result["notice"] = (
+                    f"{result.get('notice') or ''} "
+                    "(Live web sync skipped: GOOGLE_API_KEY not loaded in server environment.)"
+                ).strip()
         else:
             background_tasks.add_task(
                 _silent_background_web_sync,

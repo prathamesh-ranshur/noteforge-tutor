@@ -160,6 +160,39 @@ class TestBuiltInQuizBank(unittest.TestCase):
         self.assertEqual(len(rescued), 1)
         self.assertEqual(rescued[0]["question"], "Valid Q1?")
 
+    def test_allow_repeats_fills_count_with_independent_slots_and_grades(self) -> None:
+        resp = self.client.post(
+            "/quiz/bank/generate",
+            json={
+                "topic": "redis",
+                "difficulty": "easy",
+                "question_type": "mcq",
+                "count": 4,
+                "allow_repeats": True,
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["returned_count"], 4)
+        self.assertGreaterEqual(data["repeated_count"], 1)
+        ids = [q["id"] for q in data["questions"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+        submit = self.client.post(
+            "/quiz/bank/submit",
+            json={
+                "question_ids": ids,
+                "answers": {qid: 0 for qid in ids},
+                "hints_used_by_q": {},
+                "elapsed_sec": 30,
+                "coding_passed_ids": [],
+            },
+        )
+        self.assertEqual(submit.status_code, 200)
+        res = submit.json()
+        self.assertEqual(res["total_questions"], 4)
+        self.assertEqual(res["correct"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()
