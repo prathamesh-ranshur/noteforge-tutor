@@ -32,7 +32,7 @@ from app.quiz_bank.engine import (
     grade_and_analyze_quiz,
     run_bank_coding_question,
 )
-from app.quiz_bank.web_sync import TOPIC_WEB_SOURCES, sync_web_questions_for_topic
+from app.quiz_bank.web_sync import TOPIC_WEB_SOURCES, ensure_question_deficit, sync_web_questions_for_topic
 from app.quiz_engine import adjust_adaptive_difficulty, generate_quiz_questions
 from app.schemas import (
     BrainExplainRequest,
@@ -669,12 +669,33 @@ def create_app() -> FastAPI:
             query=req.query,
             interview_mode=req.interview_mode,
         )
-        background_tasks.add_task(
-            _silent_background_web_sync,
-            req.topic,
-            "adaptive" if req.difficulty == "mixed" else req.difficulty,
-            6,
-        )
+        live_settings = get_settings()
+        deficit = req.count - int(result.get("returned_count", 0))
+        if deficit > 0 and live_settings.google_api_key:
+            effective_type = "mixed" if req.interview_mode else req.question_type
+            await ensure_question_deficit(
+                topic=req.topic,
+                difficulty=req.difficulty,
+                question_type=effective_type,
+                deficit=deficit,
+                db=application.state.db,
+                settings=live_settings,
+            )
+            result = generate_bank_quiz(
+                topic=req.topic,
+                difficulty=req.difficulty,
+                question_type=req.question_type,
+                count=req.count,
+                query=req.query,
+                interview_mode=req.interview_mode,
+            )
+        else:
+            background_tasks.add_task(
+                _silent_background_web_sync,
+                req.topic,
+                "adaptive" if req.difficulty == "mixed" else req.difficulty,
+                6,
+            )
         return result
 
     @application.post("/quiz/bank/code-check")

@@ -217,7 +217,7 @@
         letter.className = "opt-letter";
         letter.textContent = String.fromCharCode(65 + i);
         const label = document.createElement("span");
-        label.textContent = optText;
+        appendFormattedText(label, optText);
         btn.append(letter, label);
         btn.addEventListener("click", () => {
           arena.answers[q.id] = i;
@@ -239,7 +239,7 @@
         letter.className = "opt-letter";
         letter.textContent = selected.has(i) ? "✓" : String.fromCharCode(65 + i);
         const label = document.createElement("span");
-        label.textContent = optText;
+        appendFormattedText(label, optText);
         btn.append(letter, label);
         btn.addEventListener("click", () => {
           if (selected.has(i)) selected.delete(i);

@@ -87,7 +87,7 @@ TOPIC_WEB_SOURCES: dict[str, list[str]] = {
 }
 
 VALID_DIFFICULTIES = {"easy", "medium", "advanced"}
-VALID_TYPES = {"mcq", "multiselect", "output", "debugging", "interview", "scenario"}
+VALID_TYPES = {"mcq", "multiselect", "output", "debugging", "interview", "scenario", "coding"}
 
 
 async def fetch_live_web_text(url: str) -> tuple[str, str]:
@@ -114,6 +114,7 @@ def _normalize_generated_question(
     topic: str,
     source_url: str,
     fallback_diff: str,
+    forced_type: str = "mixed",
 ) -> dict[str, Any] | None:
     """Validate and normalize a Gemini-synthesized question into NoteForge's strict bank schema."""
     q_text = str(raw.get("question", "")).strip()
@@ -121,7 +122,7 @@ def _normalize_generated_question(
     if len(q_text) < 15 or len(explanation) < 12:
         return None
 
-    q_type = str(raw.get("type", "mcq")).strip().lower()
+    q_type = forced_type if forced_type in VALID_TYPES else str(raw.get("type", "mcq")).strip().lower()
     if q_type not in VALID_TYPES:
         q_type = "mcq"
 
@@ -192,6 +193,21 @@ def _normalize_generated_question(
             return None
         item["correct_answer"] = ans
         item["accepted_answers"] = [ans, ans.replace(" ", "")]
+    elif q_type == "coding":
+        starter = str(raw.get("starter_code", "")).strip() or "def solve(data):\n    pass"
+        fn_name = str(raw.get("function_name", "solve")).strip() or "solve"
+        sample_in = str(raw.get("sample_input", "[]")).strip()
+        sample_out = str(raw.get("sample_output", "None")).strip()
+        ans = str(raw.get("correct_answer", "")).strip() or explanation
+        item["function_name"] = fn_name
+        item["starter_code"] = starter
+        item["sample_input"] = sample_in
+        item["sample_output"] = sample_out
+        item["constraints"] = str(raw.get("constraints", "Standard Python 3 stdlib only.")).strip()
+        item["test_cases"] = raw.get("test_cases") if isinstance(raw.get("test_cases"), list) else []
+        item["correct_answer"] = ans
+        item["complexity"] = str(raw.get("complexity", "Time: O(n), Space: O(n)")).strip()
+        item["estimated_sec"] = 180 if diff == "easy" else 300
     else:
         ans = str(raw.get("correct_answer", "")).strip() or explanation
         kws = [str(k).strip().lower() for k in (raw.get("keywords") or []) if str(k).strip()][:5]
@@ -210,23 +226,37 @@ async def _call_gemini_for_questions(
     web_text: str,
     batch_size: int,
     settings: Settings,
+    target_type: str = "mixed",
+    strict_difficulty: bool = False,
 ) -> tuple[list[dict[str, Any]], str]:
     """Call Gemini (header auth + automatic model fallback) to synthesize real-time quiz questions."""
     topic_name = TOPIC_NAME_MAP.get(topic, topic)
-    diff_directive = (
-        f"Focus ~70% on '{target_difficulty}' difficulty and ~30% on adjacent levels to stretch the learner."
-        if target_difficulty in VALID_DIFFICULTIES
-        else "Produce a balanced progression across easy (basic), medium (intermediate), and advanced (production architecture)."
-    )
+    if strict_difficulty and target_difficulty in VALID_DIFFICULTIES:
+        diff_directive = f"EVERY question MUST have difficulty='{target_difficulty}'."
+    elif target_difficulty in VALID_DIFFICULTIES:
+        diff_directive = f"Focus ~70% on '{target_difficulty}' difficulty and ~30% on adjacent levels to stretch the learner."
+    else:
+        diff_directive = "Produce a balanced progression across easy (basic), medium (intermediate), and advanced (production architecture)."
+
+    if target_type in VALID_TYPES:
+        type_directive = f"EVERY single question MUST have type='{target_type}'."
+        if target_type == "coding":
+            type_directive += (
+                " Include function_name, starter_code (valid Python def), sample_input, sample_output, "
+                "constraints, complexity, and correct_answer (complete Python 3 stdlib solution)."
+            )
+    else:
+        type_directive = (
+            "Mix types: 'mcq', 'multiselect', 'debugging', 'interview', 'scenario'"
+            + (", and 'output' (exact Python stdout prediction)" if topic == "python" else "")
+            + "."
+        )
 
     prompt = (
         f"You are an expert technical interviewer creating high-signal quiz questions for '{topic_name}'.\n"
         f"Ground EVERY question strictly in the live web documentation excerpt below.\n"
         f"{diff_directive}\n"
-        f"Generate exactly {batch_size} diverse, non-overlapping questions mixing types: "
-        f"'mcq', 'multiselect', 'debugging', 'interview', 'scenario'"
-        + (", and 'output' (exact Python stdout prediction)" if topic == "python" else "")
-        + ".\n"
+        f"Generate exactly {batch_size} diverse, non-overlapping questions. {type_directive}\n"
         "Return ONLY valid JSON: {\"questions\": [ ... ]}. Each question object MUST have:\n"
         "- subtopic (short string)\n"
         "- difficulty ('easy' | 'medium' | 'advanced')\n"
@@ -315,6 +345,8 @@ async def sync_web_questions_for_topic(
     target_difficulty: str = "adaptive",
     batch_size: int = 8,
     custom_url: str = "",
+    target_type: str = "mixed",
+    strict_difficulty: bool = False,
 ) -> dict[str, Any]:
     """Fetch live web docs for a topic, generate adaptive questions via Gemini, persist to SQLite, and hot-load."""
     topic_key = topic.strip().lower()
@@ -365,15 +397,23 @@ async def sync_web_questions_for_topic(
         target_difficulty=effective_diff,
         title=title,
         web_text=web_text,
-        batch_size=max(3, min(15, batch_size)),
+        batch_size=max(1, min(15, batch_size)),
         settings=settings,
+        target_type=target_type,
+        strict_difficulty=strict_difficulty,
     )
 
     fallback_diff = effective_diff if effective_diff in VALID_DIFFICULTIES else "medium"
     validated: list[dict[str, Any]] = []
     for raw_q in raw_questions:
         if isinstance(raw_q, dict):
-            norm = _normalize_generated_question(raw_q, topic_key, target_url, fallback_diff)
+            norm = _normalize_generated_question(
+                raw_q,
+                topic_key,
+                target_url,
+                fallback_diff,
+                forced_type=target_type,
+            )
             if norm:
                 validated.append(norm)
 
@@ -394,3 +434,48 @@ async def sync_web_questions_for_topic(
         "registered_in_memory": registered,
         "total_web_questions": db.count_web_questions(),
     }
+
+
+async def ensure_question_deficit(
+    topic: str,
+    difficulty: str,
+    question_type: str,
+    deficit: int,
+    db: NoteForgeDB,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Synchronously top up exact (topic, difficulty, type) questions via live web sync so 1-40 requests fill cleanly."""
+    if deficit <= 0 or not settings.google_api_key:
+        return {"added_count": 0, "status": "not_needed"}
+
+    topics_pool = [topic] if topic and topic != "all" and topic in TOPIC_WEB_SOURCES else list(TOPIC_WEB_SOURCES.keys())
+    strict_diff = difficulty in VALID_DIFFICULTIES
+    remaining = min(40, deficit)
+    total_added = 0
+    rounds = 0
+    max_rounds = 3  # up to 3 batches x 15 = 45 fresh questions
+
+    while remaining > 0 and rounds < max_rounds:
+        target_topic = topics_pool[rounds % len(topics_pool)]
+        batch = min(15, max(remaining, 6))
+        try:
+            res = await sync_web_questions_for_topic(
+                topic=target_topic,
+                db=db,
+                settings=settings,
+                target_difficulty=difficulty if strict_diff else "adaptive",
+                batch_size=batch,
+                target_type=question_type if question_type in VALID_TYPES else "mixed",
+                strict_difficulty=strict_diff,
+            )
+            added = int(res.get("added_count", 0))
+            total_added += added
+            remaining -= added
+            if added == 0:
+                break
+        except Exception as exc:
+            logger.warning("ensure_question_deficit stopped on round %d (%s: %s)", rounds + 1, type(exc).__name__, exc)
+            break
+        rounds += 1
+
+    return {"added_count": total_added, "rounds": rounds, "status": "topped_up" if total_added else "unchanged"}

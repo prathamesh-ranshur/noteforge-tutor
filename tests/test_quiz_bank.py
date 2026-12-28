@@ -117,6 +117,38 @@ class TestBuiltInQuizBank(unittest.TestCase):
         finally:
             os.environ["GOOGLE_API_KEY"] = ""
 
+    def test_generate_tops_up_deficit_via_mocked_web_sync(self) -> None:
+        os.environ["GOOGLE_API_KEY"] = "test-key-not-real"
+        fake_mcqs = [
+            {
+                "subtopic": "SQL Indexing",
+                "difficulty": "easy",
+                "type": "mcq",
+                "question": f"Which SQL structure speeds up lookups in test case #{i}?",
+                "options": ["B-Tree index", "CSS grid", "HTML tag", "PNG sprite"],
+                "correct_answer": 0,
+                "explanation": "B-Tree indexes allow logarithmic lookups for equality and range predicates.",
+                "hints": ["Think database structures.", "Starts with B.", "B-Tree index."],
+                "tags": ["sql", "index"],
+            }
+            for i in range(5)
+        ]
+        try:
+            with (
+                patch("app.quiz_bank.web_sync.fetch_live_web_text", AsyncMock(return_value=("Postgres Indexes", "B-tree indexes speed up queries." * 10))),
+                patch("app.quiz_bank.web_sync._call_gemini_for_questions", AsyncMock(return_value=(fake_mcqs, "gemini-3.5-flash-lite"))),
+            ):
+                resp = self.client.post(
+                    "/quiz/bank/generate",
+                    json={"topic": "sql", "difficulty": "easy", "question_type": "mcq", "count": 5},
+                )
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["returned_count"], 5)
+            self.assertTrue(all(q["type"] == "mcq" and q["difficulty"] == "easy" for q in data["questions"]))
+        finally:
+            os.environ["GOOGLE_API_KEY"] = ""
+
 
 if __name__ == "__main__":
     unittest.main()
