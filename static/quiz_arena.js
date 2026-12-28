@@ -83,6 +83,52 @@
     }
   }
 
+  let loaderTimerId = null;
+
+  function showBifrostLoader(topicLabel, diffLabel, typeLabel, count) {
+    const el = $("qa-bifrost-loader");
+    if (!el) return;
+    const startBtn = $("qa-start-btn");
+    const intBtn = $("qa-interview-btn");
+    if (startBtn) { startBtn.disabled = true; startBtn.textContent = "Forging Quiz..."; }
+    if (intBtn) intBtn.disabled = true;
+
+    $("qa-active-workspace")?.classList.add("hidden");
+    $("qa-results")?.classList.add("hidden");
+    el.classList.remove("hidden");
+
+    const titleEl = $("qa-loader-title");
+    const subEl = $("qa-loader-sub");
+    const elapsedEl = $("qa-loader-elapsed");
+    if (titleEl) titleEl.textContent = `Bifrost Engine Active · Preparing ${count} ${typeLabel} Questions`;
+    if (subEl) subEl.textContent = `Checking ${topicLabel} (${diffLabel}) and fetching fresh questions from live docs if needed...`;
+
+    const stages = Array.from(document.querySelectorAll("#qa-loader-stages .bifrost-stage"));
+    const started = Date.now();
+    const updateStages = () => {
+      const sec = Math.floor((Date.now() - started) / 1000);
+      if (elapsedEl) elapsedEl.textContent = `${sec}s`;
+      const activeIdx = sec < 2 ? 0 : sec < 5 ? 1 : sec < 9 ? 2 : 3;
+      stages.forEach((st, idx) => {
+        st.classList.toggle("done", idx < activeIdx);
+        st.classList.toggle("active", idx === activeIdx);
+      });
+    };
+    updateStages();
+    clearInterval(loaderTimerId);
+    loaderTimerId = setInterval(updateStages, 500);
+  }
+
+  function hideBifrostLoader() {
+    clearInterval(loaderTimerId);
+    loaderTimerId = null;
+    $("qa-bifrost-loader")?.classList.add("hidden");
+    const startBtn = $("qa-start-btn");
+    const intBtn = $("qa-interview-btn");
+    if (startBtn) { startBtn.disabled = false; startBtn.textContent = "Start Custom Quiz"; }
+    if (intBtn) intBtn.disabled = false;
+  }
+
   async function startBankQuiz(interviewMode = false) {
     arena.interviewMode = interviewMode;
     const topic = $("qa-topic-select")?.value || "all";
@@ -95,19 +141,30 @@
     if (banner) banner.classList.add("hidden");
     if ($("qa-results")) $("qa-results").classList.add("hidden");
 
-    const resp = await fetch("/quiz/bank/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        topic,
-        difficulty,
-        question_type,
-        count,
-        query,
-        interview_mode: interviewMode,
-      }),
-    });
-    const data = await resp.json();
+    const topicSelect = $("qa-topic-select");
+    const topicLabel = topicSelect?.options[topicSelect.selectedIndex]?.textContent?.replace(/\s*\(\d+\)$/, "") || topic;
+    const typeLabel = interviewMode ? "Interview" : (question_type === "mixed" ? "Mixed" : question_type.toUpperCase());
+    showBifrostLoader(topicLabel, difficulty.toUpperCase(), typeLabel, count);
+
+    let data;
+    try {
+      const resp = await fetch("/quiz/bank/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic,
+          difficulty,
+          question_type,
+          count,
+          query,
+          interview_mode: interviewMode,
+        }),
+      });
+      data = await resp.json();
+    } finally {
+      hideBifrostLoader();
+      loadBankMeta();
+    }
 
     if (data.notice && banner) {
       banner.textContent = data.notice;

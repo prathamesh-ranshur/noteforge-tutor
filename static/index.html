@@ -183,6 +183,24 @@
 
         <div id="qa-notice-banner" class="banner hidden mt-12"></div>
 
+        <div id="qa-bifrost-loader" class="bifrost-loader hidden mt-12" role="status" aria-live="polite">
+          <div class="bifrost-beam"></div>
+          <div class="bifrost-loader-head">
+            <span class="mind-orb-pulse" aria-hidden="true"></span>
+            <div>
+              <strong id="qa-loader-title">Opening Bifrost Live Sync...</strong>
+              <p id="qa-loader-sub" class="muted">Fetching live official documentation &amp; synthesizing fresh questions for your exact filters.</p>
+            </div>
+            <span id="qa-loader-elapsed" class="pill pill-gold">0s</span>
+          </div>
+          <div class="bifrost-stages" id="qa-loader-stages">
+            <span class="bifrost-stage active" data-stage="0">1. Scanning Bank</span>
+            <span class="bifrost-stage" data-stage="1">2. Fetching Web Docs</span>
+            <span class="bifrost-stage" data-stage="2">3. Forging Questions (Gemini)</span>
+            <span class="bifrost-stage" data-stage="3">4. Verifying &amp; Deduplicating</span>
+          </div>
+        </div>
+
         <div id="qa-active-workspace" class="hidden mt-12">
           <div class="quiz-progress-wrap">
             <div class="qa-progress-head"><span id="qa-progress-label" class="muted">0 / 0 answered</span></div>
