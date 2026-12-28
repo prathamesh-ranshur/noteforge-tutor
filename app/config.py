@@ -6,14 +6,14 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+BASE_DIR = Path(__file__).resolve().parent.parent
+
 try:
     from dotenv import load_dotenv
 
-    load_dotenv(override=False)
+    load_dotenv(BASE_DIR / ".env", override=False)
 except ImportError:
     pass
-
-BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:

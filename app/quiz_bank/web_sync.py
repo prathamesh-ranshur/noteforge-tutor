@@ -219,6 +219,21 @@ def _normalize_generated_question(
     return item
 
 
+def _extract_json_payload(raw_text: str) -> Any:
+    """Parse JSON even if Gemini wraps it in markdown ```json fences or leading prose."""
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", cleaned)
+        if m:
+            return json.loads(m.group(1))
+        raise
+
+
 async def _call_gemini_for_questions(
     topic: str,
     target_difficulty: str,
@@ -248,13 +263,19 @@ async def _call_gemini_for_questions(
     else:
         type_directive = (
             "Mix types: 'mcq', 'multiselect', 'debugging', 'interview', 'scenario'"
-            + (", and 'output' (exact Python stdout prediction)" if topic == "python" else "")
+            + (", and 'output' (exact command/code output prediction)" if topic in {"python", "sql", "redis", "streamlit"} else "")
             + "."
         )
 
+    grounding_directive = (
+        "Ground EVERY question strictly in the live web documentation excerpt below."
+        if len(web_text) >= 200
+        else "Use authoritative, up-to-date official documentation knowledge for this topic."
+    )
+
     prompt = (
         f"You are an expert technical interviewer creating high-signal quiz questions for '{topic_name}'.\n"
-        f"Ground EVERY question strictly in the live web documentation excerpt below.\n"
+        f"{grounding_directive}\n"
         f"{diff_directive}\n"
         f"Generate exactly {batch_size} diverse, non-overlapping questions. {type_directive}\n"
         "Return ONLY valid JSON: {\"questions\": [ ... ]}. Each question object MUST have:\n"
@@ -274,15 +295,18 @@ async def _call_gemini_for_questions(
 
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json"},
+        "generationConfig": {
+            "temperature": 0.35,
+            "maxOutputTokens": 6144,
+            "responseMimeType": "application/json",
+        },
     }
 
     models_to_try = [
         settings.gemini_fast_model,
-        settings.gemini_vision_model,
-        "gemini-3.6-flash",
         "gemini-flash-lite-latest",
         "gemini-flash-latest",
+        settings.gemini_vision_model,
     ]
     seen_models: list[str] = []
     for m in models_to_try:
@@ -321,7 +345,7 @@ async def _call_gemini_for_questions(
                     usage.get("candidatesTokenCount"),
                 )
                 raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = json.loads(raw_text)
+                parsed = _extract_json_payload(raw_text)
                 q_list = parsed.get("questions", []) if isinstance(parsed, dict) else parsed
                 if isinstance(q_list, list) and q_list:
                     return q_list, model_name
@@ -379,18 +403,26 @@ async def sync_web_questions_for_topic(
     )
 
     target_url, title, web_text = "", "", ""
-    last_fetch_err = ""
     for cand in candidates:
         try:
             t_title, t_text = await fetch_live_web_text(cand)
             if len(t_text) >= 120:
                 target_url, title, web_text = cand, t_title, t_text
                 break
-            last_fetch_err = f"Too little text from {cand}"
         except Exception as exc:
-            last_fetch_err = f"{cand}: {exc}"
+            logger.warning("web_sync fetch failed for %s (%s: %s)", cand, type(exc).__name__, exc)
+            continue
+
+    # JS-rendered doc sites (like ai.google.dev) may return < 120 chars to httpx:
+    # never abort — fall back directly to Gemini synthesis for the topic.
     if not web_text:
-        raise RuntimeError(f"Could not fetch live doc ({last_fetch_err})")
+        logger.info("web_sync using direct Gemini synthesis fallback for topic=%s", topic_key)
+        target_url = candidates[0] if candidates else ""
+        title = f"{TOPIC_NAME_MAP.get(topic_key, topic_key)} Live Reference"
+        web_text = (
+            f"Generate accurate, up-to-date {TOPIC_NAME_MAP.get(topic_key, topic_key)} technical interview "
+            f"questions covering real-world production concepts, APIs, edge cases, and best practices."
+        )
 
     raw_questions, used_model = await _call_gemini_for_questions(
         topic=topic_key,
@@ -453,7 +485,8 @@ async def ensure_question_deficit(
     remaining = min(40, deficit)
     total_added = 0
     rounds = 0
-    max_rounds = 3  # up to 3 batches x 15 = 45 fresh questions
+    last_error = ""
+    max_rounds = 4  # up to 4 batches x 15 = 60 fresh questions
 
     while remaining > 0 and rounds < max_rounds:
         target_topic = topics_pool[rounds % len(topics_pool)]
@@ -472,10 +505,17 @@ async def ensure_question_deficit(
             total_added += added
             remaining -= added
             if added == 0:
+                last_error = res.get("message") or "Model returned 0 valid new questions."
                 break
         except Exception as exc:
+            last_error = str(exc)
             logger.warning("ensure_question_deficit stopped on round %d (%s: %s)", rounds + 1, type(exc).__name__, exc)
             break
         rounds += 1
 
-    return {"added_count": total_added, "rounds": rounds, "status": "topped_up" if total_added else "unchanged"}
+    return {
+        "added_count": total_added,
+        "rounds": rounds,
+        "status": "topped_up" if total_added else "error" if last_error else "unchanged",
+        "error": last_error,
+    }

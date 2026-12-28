@@ -689,6 +689,11 @@ def create_app() -> FastAPI:
                 query=req.query,
                 interview_mode=req.interview_mode,
             )
+        elif deficit > 0 and not live_settings.google_api_key:
+            result["notice"] = (
+                f"{result.get('notice') or ''} "
+                "(Live web sync skipped: GOOGLE_API_KEY not loaded in server environment.)"
+            ).strip()
         else:
             background_tasks.add_task(
                 _silent_background_web_sync,
