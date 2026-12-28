@@ -25,12 +25,14 @@ from app.media_live import (
     generate_concept_video,
     mint_live_ephemeral_token,
 )
+from app.quiz_bank import register_dynamic_questions
 from app.quiz_bank.engine import (
     generate_bank_quiz,
     get_bank_metadata,
     grade_and_analyze_quiz,
     run_bank_coding_question,
 )
+from app.quiz_bank.web_sync import TOPIC_WEB_SOURCES, sync_web_questions_for_topic
 from app.quiz_engine import adjust_adaptive_difficulty, generate_quiz_questions
 from app.schemas import (
     BrainExplainRequest,
@@ -56,6 +58,7 @@ from app.security import (
     SlidingWindowRateLimiter,
     check_prompt_injection,
     client_ip,
+    redact_secrets,
     verify_optional_api_key,
 )
 from app.visual_agent import build_visual_guide
@@ -93,6 +96,14 @@ class BankQuizRequest(BaseModel):
     count: int = Field(default=8, ge=1, le=40)
     query: str = Field(default="", max_length=200)
     interview_mode: bool = False
+    auto_web_sync: bool = False
+
+
+class WebQuizSyncRequest(BaseModel):
+    topic: str = Field(default="python", max_length=60)
+    difficulty: Literal["adaptive", "easy", "medium", "advanced", "mixed"] = "adaptive"
+    batch_size: int = Field(default=8, ge=3, le=15)
+    custom_url: str = Field(default="", max_length=1000)
 
 
 class BankCodeCheckRequest(BaseModel):
@@ -133,6 +144,7 @@ class MockInterviewSubmitRequest(BaseModel):
 def create_app() -> FastAPI:
     settings = get_settings()
     db = NoteForgeDB(settings.db_path)
+    register_dynamic_questions(db.load_web_questions())
     problems_map = load_problems(settings.problems_dir)
     for gfg_p in GFG_PROBLEMS:
         problems_map[gfg_p["id"]] = gfg_p
@@ -347,9 +359,9 @@ def create_app() -> FastAPI:
             f"Latest test output:\n{req.test_diff or 'No tests run yet.'}"
         )
         res = await chat_with_tutor(
-            message=review_prompt,
+            message=redact_secrets(review_prompt),
             history=[],
-            active_context=f"{problem['title']}: {problem['description']}",
+            active_context=redact_secrets(f"{problem['title']}: {problem['description']}"),
             settings=live_settings,
         )
         return {
@@ -405,7 +417,12 @@ def create_app() -> FastAPI:
         verify_optional_api_key(request, live_settings.app_api_key)
         application.state.rate_limiter.check(f"brain:{client_ip(request)}")
         check_prompt_injection(f"{req.topic}\n{req.context}\n{req.question}")
-        return await explain_simply(req.topic, req.context, req.question, live_settings)
+        return await explain_simply(
+            redact_secrets(req.topic),
+            redact_secrets(req.context),
+            redact_secrets(req.question),
+            live_settings,
+        )
 
     @application.post("/brain/explain/stream")
     async def brain_explain_stream(req: BrainExplainRequest, request: Request) -> StreamingResponse:
@@ -413,7 +430,12 @@ def create_app() -> FastAPI:
         verify_optional_api_key(request, live_settings.app_api_key)
         application.state.rate_limiter.check(f"brain:{client_ip(request)}")
         check_prompt_injection(f"{req.topic}\n{req.context}\n{req.question}")
-        result = await explain_simply(req.topic, req.context, req.question, live_settings)
+        result = await explain_simply(
+            redact_secrets(req.topic),
+            redact_secrets(req.context),
+            redact_secrets(req.question),
+            live_settings,
+        )
 
         async def event_stream() -> AsyncGenerator[str, None]:
             for key in ("plain_explanation", "analogy", "example", "check_question", "mermaid_diagram"):
@@ -538,11 +560,11 @@ def create_app() -> FastAPI:
         application.state.rate_limiter.check(f"chat:{client_ip(request)}")
         check_prompt_injection(req.message)
         citations = application.state.chroma_gfg.search_notes(req.message, limit=3)
-        history_dicts = [{"role": t.role, "text": t.text} for t in req.history]
+        history_dicts = [{"role": t.role, "text": redact_secrets(t.text)} for t in req.history]
         return await chat_with_tutor(
-            req.message,
+            redact_secrets(req.message),
             history_dicts,
-            req.active_context,
+            redact_secrets(req.active_context),
             live_settings,
             citations=citations,
         )
@@ -591,9 +613,51 @@ def create_app() -> FastAPI:
     async def quiz_bank_meta() -> dict:
         return get_bank_metadata()
 
+    @application.post("/quiz/bank/web-sync")
+    async def quiz_bank_web_sync(req: WebQuizSyncRequest, request: Request) -> dict:
+        live_settings = get_settings()
+        verify_optional_api_key(request, live_settings.app_api_key)
+        application.state.rate_limiter.check(f"websync:{client_ip(request)}")
+        topic_key = req.topic.strip().lower()
+        if topic_key == "all":
+            topics = list(TOPIC_WEB_SOURCES.keys())
+            cursor_sum = sum(application.state.db.get_topic_stats(t)["sync_cursor"] for t in topics)
+            topic_key = topics[cursor_sum % len(topics)]
+        try:
+            return await sync_web_questions_for_topic(
+                topic=topic_key,
+                db=application.state.db,
+                settings=live_settings,
+                target_difficulty=req.difficulty,
+                batch_size=req.batch_size,
+                custom_url=req.custom_url,
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Real-time web question sync failed: {exc}",
+            ) from exc
+
     @application.post("/quiz/bank/generate")
     async def quiz_bank_generate(req: BankQuizRequest) -> dict:
-        return generate_bank_quiz(
+        live_settings = get_settings()
+        web_sync_info = None
+        if req.auto_web_sync and live_settings.google_api_key:
+            sync_topic = req.topic if req.topic != "all" else "python"
+            try:
+                web_sync_info = await sync_web_questions_for_topic(
+                    topic=sync_topic,
+                    db=application.state.db,
+                    settings=live_settings,
+                    target_difficulty="adaptive" if req.difficulty == "mixed" else req.difficulty,
+                    batch_size=min(10, max(5, req.count)),
+                )
+            except Exception:
+                web_sync_info = {"status": "fallback_to_bank"}
+
+        result = generate_bank_quiz(
             topic=req.topic,
             difficulty=req.difficulty,
             question_type=req.question_type,
@@ -601,6 +665,9 @@ def create_app() -> FastAPI:
             query=req.query,
             interview_mode=req.interview_mode,
         )
+        if web_sync_info:
+            result["web_sync"] = web_sync_info
+        return result
 
     @application.post("/quiz/bank/code-check")
     async def quiz_bank_code_check(req: BankCodeCheckRequest, request: Request) -> dict:
@@ -621,13 +688,29 @@ def create_app() -> FastAPI:
 
     @application.post("/quiz/bank/submit")
     async def quiz_bank_submit(req: BankQuizSubmitRequest) -> dict:
-        return grade_and_analyze_quiz(
+        report = grade_and_analyze_quiz(
             answers=req.answers,
             question_ids=req.question_ids,
             hints_used_by_q=req.hints_used_by_q,
             elapsed_sec=req.elapsed_sec,
             coding_passed_ids=req.coding_passed_ids,
         )
+        topic_updates: dict[str, dict] = {}
+        for item in report.get("review", []):
+            t_id = item.get("topic")
+            if t_id:
+                topic_updates[t_id] = application.state.db.record_topic_performance(
+                    t_id, bool(item.get("is_correct"))
+                )
+        weakest = None
+        if topic_updates:
+            weakest = min(
+                topic_updates.values(),
+                key=lambda s: s["accuracy_pct"] if s["accuracy_pct"] is not None else 100.0,
+            )["topic"]
+        report["topic_adaptive_stats"] = topic_updates
+        report["recommended_sync_topic"] = weakest
+        return report
 
     @application.post("/mock-interview/start")
     async def mock_interview_start() -> dict:

@@ -44,16 +44,20 @@
       const resp = await fetch("/quiz/bank/meta");
       const data = await resp.json();
       const sel = $("qa-topic-select");
-      if (sel && sel.options.length <= 1) {
+      if (sel) {
+        const prev = sel.value || "all";
+        sel.innerHTML = '<option value="all">All Topics (11)</option>';
         (data.topics || []).forEach((t) => {
           const opt = document.createElement("option");
           opt.value = t.id;
           opt.textContent = `${t.name} (${t.count})`;
           sel.appendChild(opt);
         });
+        sel.value = prev;
       }
       if ($("qa-bank-pill")) {
-        $("qa-bank-pill").textContent = `${data.total_questions} Built-in Questions · 11 Topics`;
+        const webCnt = data.web_synced_questions || 0;
+        $("qa-bank-pill").textContent = `${data.total_questions} Questions (${webCnt} Web-Synced) · 11 Topics`;
       }
     } catch (_) {
       /* ignore */
@@ -75,7 +79,15 @@
     const resp = await fetch("/quiz/bank/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ topic, difficulty, question_type, count, query, interview_mode: interviewMode }),
+      body: JSON.stringify({
+        topic,
+        difficulty,
+        question_type,
+        count,
+        query,
+        interview_mode: interviewMode,
+        auto_web_sync: Boolean($("qa-auto-web-sync")?.checked),
+      }),
     });
     const data = await resp.json();
 
@@ -469,6 +481,9 @@
 
     panel.append(summary, recBox, breakdown, revHeader, revList);
     panel.scrollIntoView({ behavior: "smooth" });
+    if ($("qa-auto-web-sync")?.checked && r.recommended_sync_topic) {
+      syncLiveWebQuestions(r.recommended_sync_topic, true);
+    }
   }
 
   const mockState = {
@@ -712,10 +727,49 @@
     panel.scrollIntoView({ behavior: "smooth" });
   }
 
+  async function syncLiveWebQuestions(overrideTopic = null, silent = false) {
+    const btn = $("qa-web-sync-btn");
+    const banner = $("qa-notice-banner");
+    const topic = overrideTopic || $("qa-topic-select")?.value || "all";
+    const diffRaw = $("qa-difficulty-select")?.value || "mixed";
+    const difficulty = diffRaw === "mixed" ? "adaptive" : diffRaw;
+    if (!silent && btn) {
+      btn.disabled = true;
+      btn.textContent = "Syncing Live Web...";
+    }
+    try {
+      const resp = await fetch("/quiz/bank/web-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topic, difficulty, batch_size: 8 }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Web sync failed");
+      await loadBankMeta();
+      if (!silent && banner) {
+        banner.textContent = data.status === "synced"
+          ? `Live Web Sync complete: +${data.added_count} new ${data.topic_name} questions (${data.target_difficulty} tier) fetched from ${data.source_url}`
+          : (data.message || "Web sync completed.");
+        banner.classList.remove("hidden");
+      }
+    } catch (err) {
+      if (!silent && banner) {
+        banner.textContent = `Web sync error: ${err.message}`;
+        banner.classList.remove("hidden");
+      }
+    } finally {
+      if (!silent && btn) {
+        btn.disabled = false;
+        btn.textContent = "Sync Live Web Questions";
+      }
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     loadBankMeta();
     $("qa-start-btn")?.addEventListener("click", () => startBankQuiz(false));
     $("qa-interview-btn")?.addEventListener("click", () => startBankQuiz(true));
+    $("qa-web-sync-btn")?.addEventListener("click", () => syncLiveWebQuestions(null, false));
     $("qa-mock-btn")?.addEventListener("click", startMockInterview);
     $("mock-submit-btn")?.addEventListener("click", submitMockInterview);
     $("mock-cancel-btn")?.addEventListener("click", () => {

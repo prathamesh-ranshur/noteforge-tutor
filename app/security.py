@@ -1,4 +1,4 @@
-"""Security middleware, strict CSP headers, rate limiting, and prompt-injection guardrails."""
+"""Security middleware, strict CSP headers, rate limiting, constant-time auth, secret redaction, and prompt-injection guardrails."""
 
 from __future__ import annotations
 
@@ -32,6 +32,27 @@ INJECTION_PATTERNS = [
     re.compile(r"<\s*script\b", re.IGNORECASE),
     re.compile(r"\b(os\.system|subprocess\.popen|__import__\s*\()", re.IGNORECASE),
 ]
+
+SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"-----BEGIN [A-Z ]+ PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+ PRIVATE KEY-----"), "[REDACTED_PRIVATE_KEY]"),
+    (re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"), "[REDACTED_GOOGLE_KEY]"),
+    (re.compile(r"\bAQ\.[0-9A-Za-z\-_]{20,}\b"), "[REDACTED_GOOGLE_KEY]"),
+    (re.compile(r"\bsk-(?:proj-|ant-)?[0-9A-Za-z\-_]{20,}\b"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[0-9A-Za-z_]{20,}\b"), "[REDACTED_GITHUB_TOKEN]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*\b", re.IGNORECASE), "Bearer [REDACTED_TOKEN]"),
+    (re.compile(r"(?i)\b(api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?([^\s'\"`]{8,})['\"]?"), r"\1=[REDACTED]"),
+]
+
+
+def redact_secrets(text: str) -> str:
+    """Idempotently scrub API keys, tokens, and private keys before any outbound LLM call."""
+    if not text:
+        return text
+    cleaned = text
+    for pattern, replacement in SECRET_PATTERNS:
+        cleaned = pattern.sub(replacement, cleaned)
+    return cleaned
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -85,11 +106,11 @@ def check_prompt_injection(text: str) -> None:
 
 
 def verify_optional_api_key(request: Request, expected_key: str) -> None:
-    """Enforce X-API-Key header only when APP_API_KEY is configured."""
+    """Enforce constant-time X-API-Key header comparison when APP_API_KEY is configured."""
     if not expected_key:
         return
     supplied = request.headers.get("X-API-Key", "").strip()
-    if not hmac.compare_digest(supplied, expected_key):
+    if not supplied or not hmac.compare_digest(supplied.encode("utf-8"), expected_key.encode("utf-8")):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-API-Key header.",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -68,6 +69,30 @@ class NoteForgeDB:
                     total_count INTEGER NOT NULL,
                     all_passed INTEGER NOT NULL,
                     created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS web_quiz_questions (
+                    question_id TEXT PRIMARY KEY,
+                    content_hash TEXT UNIQUE NOT NULL,
+                    topic TEXT NOT NULL,
+                    difficulty TEXT NOT NULL,
+                    question_type TEXT NOT NULL,
+                    source_url TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_web_quiz_topic_diff
+                    ON web_quiz_questions (topic, difficulty);
+
+                CREATE TABLE IF NOT EXISTS quiz_adaptive_stats (
+                    topic TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    correct INTEGER NOT NULL DEFAULT 0,
+                    target_difficulty TEXT NOT NULL DEFAULT 'mixed',
+                    sync_cursor INTEGER NOT NULL DEFAULT 0,
+                    last_web_sync_at TEXT,
+                    updated_at TEXT NOT NULL
                 );
                 """
             )
@@ -238,6 +263,149 @@ class NoteForgeDB:
         with self._connect() as conn:
             conn.execute("DELETE FROM concepts")
             conn.execute("DELETE FROM concept_mastery")
+
+    @staticmethod
+    def _question_hash(q: dict[str, Any]) -> str:
+        norm = f"{q.get('topic', '')}|{q.get('difficulty', '')}|{str(q.get('question', '')).strip().lower()}"
+        return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+    def save_web_questions(self, questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Persist unique real-time web-synthesized questions to SQLite and return newly inserted items."""
+        now = datetime.now(timezone.utc).isoformat()
+        inserted: list[dict[str, Any]] = []
+        with self._connect() as conn:
+            for q in questions:
+                chash = self._question_hash(q)
+                cur = conn.execute(
+                    """
+                    INSERT OR IGNORE INTO web_quiz_questions (
+                        question_id, content_hash, topic, difficulty, question_type,
+                        source_url, payload_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        q["id"],
+                        chash,
+                        q["topic"],
+                        q["difficulty"],
+                        q["type"],
+                        q.get("source_url", ""),
+                        json.dumps(q, ensure_ascii=False),
+                        now,
+                    ),
+                )
+                if cur.rowcount > 0:
+                    inserted.append(q)
+        return inserted
+
+    def load_web_questions(self, topic: str | None = None) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if topic and topic != "all":
+                rows = conn.execute(
+                    "SELECT payload_json FROM web_quiz_questions WHERE topic = ? ORDER BY created_at DESC",
+                    (topic,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT payload_json FROM web_quiz_questions ORDER BY created_at DESC"
+                ).fetchall()
+        loaded: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                loaded.append(json.loads(row["payload_json"]))
+            except json.JSONDecodeError:
+                continue
+        return loaded
+
+    def count_web_questions(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM web_quiz_questions").fetchone()
+        return int(row["cnt"])
+
+    def record_topic_performance(self, topic: str, is_correct: bool) -> dict[str, Any]:
+        """Update persistent per-topic accuracy and auto-compute adaptive target difficulty."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM quiz_adaptive_stats WHERE topic = ?",
+                (topic,),
+            ).fetchone()
+            attempts = (int(row["attempts"]) if row else 0) + 1
+            correct = (int(row["correct"]) if row else 0) + (1 if is_correct else 0)
+            acc = (correct / attempts) * 100.0
+            target = "easy" if acc < 55.0 else ("medium" if acc <= 80.0 else "advanced")
+
+            conn.execute(
+                """
+                INSERT INTO quiz_adaptive_stats (
+                    topic, attempts, correct, target_difficulty, sync_cursor, last_web_sync_at, updated_at
+                ) VALUES (?, ?, ?, ?, 0, NULL, ?)
+                ON CONFLICT(topic) DO UPDATE SET
+                    attempts=excluded.attempts,
+                    correct=excluded.correct,
+                    target_difficulty=excluded.target_difficulty,
+                    updated_at=excluded.updated_at
+                """,
+                (topic, attempts, correct, target, now),
+            )
+        return {
+            "topic": topic,
+            "attempts": attempts,
+            "correct": correct,
+            "accuracy_pct": round(acc, 1),
+            "target_difficulty": target,
+        }
+
+    def get_topic_stats(self, topic: str) -> dict[str, Any]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM quiz_adaptive_stats WHERE topic = ?",
+                (topic,),
+            ).fetchone()
+        if not row:
+            return {
+                "topic": topic,
+                "attempts": 0,
+                "correct": 0,
+                "accuracy_pct": None,
+                "target_difficulty": "mixed",
+                "sync_cursor": 0,
+                "last_web_sync_at": None,
+            }
+        attempts = int(row["attempts"])
+        correct = int(row["correct"])
+        return {
+            "topic": topic,
+            "attempts": attempts,
+            "correct": correct,
+            "accuracy_pct": round((correct / attempts) * 100.0, 1) if attempts else None,
+            "target_difficulty": row["target_difficulty"],
+            "sync_cursor": int(row["sync_cursor"]),
+            "last_web_sync_at": row["last_web_sync_at"],
+        }
+
+    def advance_sync_cursor(self, topic: str) -> int:
+        """Rotate the official web doc URL index for a topic and timestamp the sync."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT sync_cursor FROM quiz_adaptive_stats WHERE topic = ?",
+                (topic,),
+            ).fetchone()
+            next_cursor = (int(row["sync_cursor"]) + 1) if row else 1
+            conn.execute(
+                """
+                INSERT INTO quiz_adaptive_stats (
+                    topic, attempts, correct, target_difficulty, sync_cursor, last_web_sync_at, updated_at
+                ) VALUES (?, 0, 0, 'mixed', ?, ?, ?)
+                ON CONFLICT(topic) DO UPDATE SET
+                    sync_cursor=excluded.sync_cursor,
+                    last_web_sync_at=excluded.last_web_sync_at,
+                    updated_at=excluded.updated_at
+                """,
+                (topic, next_cursor, now, now),
+            )
+        return next_cursor
 
     @staticmethod
     def _row_to_mastery(row: Any) -> MasteryRecord:

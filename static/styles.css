@@ -1425,3 +1425,5 @@ body {
   color: #0f1c38;
   border: 1px solid rgba(180, 145, 70, 0.25);
 }
+
+.qa-sync-toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 0.9rem; }

@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -41,13 +42,13 @@ class TestBuiltInQuizBank(unittest.TestCase):
     def test_user_query_and_no_duplicates_and_insufficient_notice(self) -> None:
         resp = self.client.post(
             "/quiz/bank/generate",
-            json={"topic": "all", "difficulty": "mixed", "count": 30, "query": "python"},
+            json={"topic": "all", "difficulty": "mixed", "count": 40, "query": "redis"},
         )
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
         ids = [q["id"] for q in data["questions"]]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertGreaterEqual(len(ids), 4)
+        self.assertGreaterEqual(len(ids), 3)
         self.assertIsNotNone(data["notice"])
 
     def test_coding_question_sandbox_validation_and_submit_analytics(self) -> None:
@@ -80,6 +81,41 @@ class TestBuiltInQuizBank(unittest.TestCase):
         self.assertEqual(res["coding_passed"], 1)
         self.assertIn("SQL & Database Concepts", res["weak_areas"])
         self.assertEqual(len(res["review"]), 3)
+        self.assertIn("sql", res["topic_adaptive_stats"])
+        self.assertEqual(res["recommended_sync_topic"], "sql")
+
+    def test_web_sync_offline_and_mocked_persistence(self) -> None:
+        skip = self.client.post("/quiz/bank/web-sync", json={"topic": "redis", "difficulty": "adaptive", "batch_size": 5})
+        self.assertEqual(skip.status_code, 200)
+        self.assertEqual(skip.json()["status"], "skipped_no_api_key")
+
+        fake_q = [
+            {
+                "subtopic": "Redis Streams",
+                "difficulty": "medium",
+                "type": "mcq",
+                "question": "Which Redis command appends a new entry to a Stream with an auto-generated ID?",
+                "options": ["XADD", "LPUSH", "HSET", "ZADD"],
+                "correct_answer": 0,
+                "explanation": "XADD appends an entry to a Redis Stream; using '*' auto-generates a timestamp-sequence ID.",
+                "hints": ["Think Stream commands.", "Starts with X.", "Use XADD."],
+                "tags": ["redis", "streams"],
+            }
+        ]
+        os.environ["GOOGLE_API_KEY"] = "test-key-not-real"
+        try:
+            with (
+                patch("app.quiz_bank.web_sync.fetch_live_web_text", AsyncMock(return_value=("Redis Streams", "XADD appends entries to streams." * 10))),
+                patch("app.quiz_bank.web_sync._call_gemini_for_questions", AsyncMock(return_value=(fake_q, "gemini-3.5-flash-lite"))),
+            ):
+                synced = self.client.post("/quiz/bank/web-sync", json={"topic": "redis", "difficulty": "adaptive", "batch_size": 5})
+            self.assertEqual(synced.status_code, 200)
+            s_data = synced.json()
+            self.assertEqual(s_data["status"], "synced")
+            self.assertEqual(s_data["added_count"], 1)
+            self.assertGreaterEqual(s_data["total_web_questions"], 1)
+        finally:
+            os.environ["GOOGLE_API_KEY"] = ""
 
 
 if __name__ == "__main__":
