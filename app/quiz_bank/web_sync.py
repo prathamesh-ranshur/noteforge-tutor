@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -220,18 +221,50 @@ def _normalize_generated_question(
 
 
 def _extract_json_payload(raw_text: str) -> Any:
-    """Parse JSON even if Gemini wraps it in markdown ```json fences or leading prose."""
+    """Parse JSON robustly: handles ```json fences, control chars, trailing commas, and truncated arrays."""
     cleaned = raw_text.strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        m = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", cleaned)
-        if m:
-            return json.loads(m.group(1))
-        raise
+
+    candidates = [
+        cleaned,
+        re.sub(r",\s*([}\]])", r"\1", cleaned),
+    ]
+    match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", cleaned)
+    if match:
+        inner = match.group(1)
+        candidates.append(inner)
+        candidates.append(re.sub(r",\s*([}\]])", r"\1", inner))
+
+    last_err: Exception | None = None
+    for cand in candidates:
+        try:
+            return json.loads(cand, strict=False)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+
+    # Last-resort salvage: decode complete question objects from a partially truncated/corrupted array
+    decoder = json.JSONDecoder(strict=False)
+    arr_start = cleaned.find("[")
+    if arr_start != -1:
+        rescued: list[dict[str, Any]] = []
+        idx = arr_start + 1
+        while idx < len(cleaned):
+            obj_start = cleaned.find("{", idx)
+            if obj_start == -1:
+                break
+            try:
+                obj, end_idx = decoder.raw_decode(cleaned, obj_start)
+                if isinstance(obj, dict) and obj.get("question"):
+                    rescued.append(obj)
+                idx = end_idx
+            except json.JSONDecodeError:
+                idx = obj_start + 1
+        if rescued:
+            return {"questions": rescued}
+
+    raise last_err or json.JSONDecodeError("No valid JSON payload found", cleaned, 0)
 
 
 async def _call_gemini_for_questions(
@@ -281,7 +314,8 @@ async def _call_gemini_for_questions(
         "Return ONLY valid JSON: {\"questions\": [ ... ]}. Each question object MUST have:\n"
         "- subtopic (short string)\n"
         "- difficulty ('easy' | 'medium' | 'advanced')\n"
-        "- type ('mcq' | 'multiselect' | 'debugging' | 'interview' | 'scenario' | 'output')\n"
+        "- type ('mcq' | 'multiselect' | 'debugging' | 'interview' | 'scenario' | 'output' | 'coding')\n"
+        "- Escape all backslashes and double quotes properly inside JSON strings.\n"
         "- question (clear, specific technical question)\n"
         "- options (array of exactly 4 distinct strings; required for mcq & multiselect)\n"
         "- correct_answer (0-based int for mcq; list of 0-based ints for multiselect; concise model answer string for others)\n"
@@ -314,50 +348,80 @@ async def _call_gemini_for_questions(
             seen_models.append(m)
 
     last_err = ""
-    async with httpx.AsyncClient(timeout=28.0) as client:
+    async with httpx.AsyncClient(timeout=35.0) as client:
         for model_name in seen_models:
-            started = time.perf_counter()
-            try:
-                url = GEMINI_GEN_URL.format(model=model_name)
-                resp = await client.post(
-                    url,
-                    headers={"x-goog-api-key": settings.google_api_key},
-                    json=payload,
-                )
-                if resp.status_code in {404, 429, 500, 502, 503, 504}:
-                    last_err = f"{model_name} HTTP {resp.status_code}"
-                    logger.warning(
-                        "web_sync transient error model=%s status=%d latency_ms=%.1f",
-                        model_name,
-                        resp.status_code,
-                        round((time.perf_counter() - started) * 1000, 1),
+            url = GEMINI_GEN_URL.format(model=model_name)
+            for attempt in range(2):
+                started = time.perf_counter()
+                finish_reason = "unknown"
+                raw_len = 0
+                try:
+                    resp = await client.post(
+                        url,
+                        headers={"x-goog-api-key": settings.google_api_key},
+                        json=payload,
                     )
-                    continue
-                resp.raise_for_status()
-                body = resp.json()
-                usage = body.get("usageMetadata", {})
-                logger.info(
-                    "web_sync model=%s topic=%s latency_ms=%.1f in_tokens=%s out_tokens=%s",
-                    model_name,
-                    topic,
-                    round((time.perf_counter() - started) * 1000, 1),
-                    usage.get("promptTokenCount"),
-                    usage.get("candidatesTokenCount"),
-                )
-                raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
-                parsed = _extract_json_payload(raw_text)
-                q_list = parsed.get("questions", []) if isinstance(parsed, dict) else parsed
-                if isinstance(q_list, list) and q_list:
-                    return q_list, model_name
-            except Exception as exc:
-                last_err = f"{model_name}: {exc}"
-                logger.warning(
-                    "web_sync failed model=%s latency_ms=%.1f err=%s",
-                    model_name,
-                    round((time.perf_counter() - started) * 1000, 1),
-                    type(exc).__name__,
-                )
-                continue
+                    if resp.status_code in {404, 429, 500, 502, 503, 504}:
+                        last_err = f"{model_name} HTTP {resp.status_code}"
+                        logger.warning(
+                            "web_sync transient error model=%s attempt=%d status=%d latency_ms=%.1f",
+                            model_name,
+                            attempt + 1,
+                            resp.status_code,
+                            round((time.perf_counter() - started) * 1000, 1),
+                        )
+                        if resp.status_code == 404 or attempt == 1:
+                            break
+                        await asyncio.sleep(0.8)
+                        continue
+                    resp.raise_for_status()
+                    body = resp.json()
+                    cand0 = body["candidates"][0]
+                    finish_reason = str(cand0.get("finishReason", "unknown"))
+                    usage = body.get("usageMetadata", {})
+                    logger.info(
+                        "web_sync model=%s attempt=%d topic=%s finish=%s latency_ms=%.1f in_tokens=%s out_tokens=%s",
+                        model_name,
+                        attempt + 1,
+                        topic,
+                        finish_reason,
+                        round((time.perf_counter() - started) * 1000, 1),
+                        usage.get("promptTokenCount"),
+                        usage.get("candidatesTokenCount"),
+                    )
+                    raw_text = cand0["content"]["parts"][0]["text"]
+                    raw_len = len(raw_text)
+                    parsed = _extract_json_payload(raw_text)
+                    q_list = parsed.get("questions", []) if isinstance(parsed, dict) else parsed
+                    if isinstance(q_list, list) and q_list:
+                        return q_list, model_name
+                    last_err = f"{model_name}: empty questions list"
+                    break
+                except json.JSONDecodeError as exc:
+                    last_err = f"{model_name}: JSONDecodeError"
+                    logger.warning(
+                        "web_sync bad json model=%s attempt=%d finish=%s chars=%d latency_ms=%.1f err=%s",
+                        model_name,
+                        attempt + 1,
+                        finish_reason,
+                        raw_len,
+                        round((time.perf_counter() - started) * 1000, 1),
+                        exc,
+                    )
+                    if attempt == 0:
+                        await asyncio.sleep(0.5)
+                        continue
+                    break
+                except Exception as exc:
+                    last_err = f"{model_name}: {exc}"
+                    logger.warning(
+                        "web_sync failed model=%s attempt=%d latency_ms=%.1f err=%s",
+                        model_name,
+                        attempt + 1,
+                        round((time.perf_counter() - started) * 1000, 1),
+                        type(exc).__name__,
+                    )
+                    break
 
     raise RuntimeError(f"Gemini web question synthesis failed ({last_err})")
 

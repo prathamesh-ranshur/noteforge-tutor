@@ -149,6 +149,17 @@ class TestBuiltInQuizBank(unittest.TestCase):
         finally:
             os.environ["GOOGLE_API_KEY"] = ""
 
+    def test_extract_json_payload_handles_fences_trailing_commas_and_truncation(self) -> None:
+        from app.quiz_bank.web_sync import _extract_json_payload
+
+        fenced = 'Sure!\n```json\n{"questions": [{"question": "What is Redis?", "a": 1,},]}\n```'
+        self.assertEqual(len(_extract_json_payload(fenced)["questions"]), 1)
+
+        truncated = '{"questions": [{"question": "Valid Q1?", "type": "mcq"}, {"question": "Cut off'
+        rescued = _extract_json_payload(truncated)["questions"]
+        self.assertEqual(len(rescued), 1)
+        self.assertEqual(rescued[0]["question"], "Valid Q1?")
+
 
 if __name__ == "__main__":
     unittest.main()
