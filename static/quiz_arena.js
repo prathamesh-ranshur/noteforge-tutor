@@ -541,29 +541,73 @@
       statusBadge.textContent = item.status.toUpperCase();
       header.append(titleStrong, statusBadge);
 
-      const qP = document.createElement("pre");
-      qP.className = "qa-question-text";
-      qP.textContent = item.question;
+      const qP = document.createElement("div");
+      qP.className = "qa-question-text qa-review-q";
+      appendFormattedText(qP, item.question);
 
-      const ansP = document.createElement("p");
-      const ansLabel = document.createElement("strong");
-      ansLabel.textContent = "Correct / Model Answer: ";
-      const ansVal = document.createElement("span");
-      ansVal.textContent = item.correct_answer;
-      ansP.append(ansLabel, ansVal);
+      const compareGrid = document.createElement("div");
+      compareGrid.className = "qa-review-compare";
+
+      const isCodeType = item.type === "coding";
+      const userAnsText =
+        item.user_answer_display ??
+        (item.user_answer === null || item.user_answer === undefined || item.user_answer === ""
+          ? "Not attempted"
+          : String(item.user_answer));
+
+      const userBox = document.createElement("div");
+      userBox.className = `qa-ans-box qa-ans-user qa-ans-${item.status}`;
+      const userLabel = document.createElement("div");
+      userLabel.className = "qa-ans-label";
+      userLabel.textContent = "Your Submitted Answer";
+      userBox.appendChild(userLabel);
+      if (isCodeType && item.status !== "unattempted") {
+        const pre = document.createElement("pre");
+        pre.className = "qa-review-code";
+        pre.textContent = userAnsText;
+        userBox.appendChild(pre);
+      } else {
+        const val = document.createElement("div");
+        val.className = "qa-ans-body";
+        appendFormattedText(val, userAnsText);
+        userBox.appendChild(val);
+      }
+
+      const correctBox = document.createElement("div");
+      correctBox.className = "qa-ans-box qa-ans-correct-ref";
+      const correctLabel = document.createElement("div");
+      correctLabel.className = "qa-ans-label";
+      correctLabel.textContent = "Correct / Model Answer";
+      correctBox.appendChild(correctLabel);
+      if (isCodeType) {
+        const pre = document.createElement("pre");
+        pre.className = "qa-review-code";
+        pre.textContent = item.correct_answer || "";
+        correctBox.appendChild(pre);
+      } else {
+        const val = document.createElement("div");
+        val.className = "qa-ans-body";
+        appendFormattedText(val, item.correct_answer || "");
+        correctBox.appendChild(val);
+      }
+
+      compareGrid.append(userBox, correctBox);
 
       const expP = document.createElement("p");
-      const expLabel = document.createElement("strong");
-      expLabel.textContent = "Why: ";
-      const expVal = document.createElement("span");
-      expVal.textContent = item.explanation;
-      expP.append(expLabel, expVal);
+      expP.className = "qa-review-why";
+      const whyLabel = document.createElement("strong");
+      whyLabel.textContent = "Explanation: ";
+      expP.appendChild(whyLabel);
+      appendFormattedText(expP, item.explanation || "");
 
-      card.append(header, qP, ansP, expP);
+      card.append(header, qP, compareGrid, expP);
       if (item.distractor_notes) {
         const dP = document.createElement("p");
         dP.className = "muted";
-        dP.textContent = `Why other options are wrong: ${item.distractor_notes}`;
+        const dLabel = document.createElement("strong");
+        dLabel.textContent = "Why other options are wrong: ";
+        dP.appendChild(dLabel);
+        appendFormattedText(dP, item.distractor_notes);
         card.appendChild(dP);
       }
       if (item.complexity) {

@@ -335,12 +335,43 @@ def grade_and_analyze_quiz(
             diff_stats[q["difficulty"]]["correct"] += 1
             type_stats[q_type]["correct"] += 1
 
-        if q_type == "mcq" and q.get("options"):
-            correct_display = q["options"][q["correct_answer"]]
-        elif q_type == "multiselect" and q.get("options"):
-            correct_display = " | ".join(q["options"][i] for i in q["correct_answer"])
+        opts = q.get("options") or []
+        if q_type == "mcq" and opts:
+            c_idx = int(q["correct_answer"])
+            correct_display = (
+                f"{chr(65 + c_idx)}. {opts[c_idx]}"
+                if 0 <= c_idx < len(opts)
+                else str(q["correct_answer"])
+            )
+        elif q_type == "multiselect" and opts:
+            correct_display = " | ".join(
+                f"{chr(65 + i)}. {opts[i]}" for i in q["correct_answer"] if 0 <= i < len(opts)
+            )
         else:
             correct_display = str(q["correct_answer"])
+
+        if not is_attempted:
+            user_display = "Not attempted"
+        elif q_type == "mcq" and opts:
+            try:
+                u_idx = int(user_ans)
+                user_display = (
+                    f"{chr(65 + u_idx)}. {opts[u_idx]}"
+                    if 0 <= u_idx < len(opts)
+                    else str(user_ans)
+                )
+            except (TypeError, ValueError):
+                user_display = str(user_ans)
+        elif q_type == "multiselect" and opts:
+            raw_list = user_ans if isinstance(user_ans, list) else []
+            chosen = [
+                f"{chr(65 + int(i))}. {opts[int(i)]}"
+                for i in sorted(raw_list)
+                if str(i).isdigit() and 0 <= int(i) < len(opts)
+            ]
+            user_display = " | ".join(chosen) if chosen else "Not attempted"
+        else:
+            user_display = str(user_ans).strip()
 
         review.append(
             {
@@ -354,6 +385,7 @@ def grade_and_analyze_quiz(
                 "is_correct": is_correct,
                 "status": status_label,
                 "user_answer": user_ans,
+                "user_answer_display": user_display,
                 "correct_answer": correct_display,
                 "explanation": q["explanation"],
                 "distractor_notes": q.get("distractor_notes"),
