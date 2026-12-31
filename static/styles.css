@@ -1652,3 +1652,13 @@ body.tutor-docked .solver-split { grid-template-columns: minmax(0, 1fr); }
 @media (prefers-reduced-motion: reduce) { .tutor-waiting::after { animation: none; } }
 body.tutor-docked .tabbar { padding-inline: 14px; overflow-x: auto; }
 body.tutor-docked .tab { flex: none; padding-inline: 8px; font-size: 0.86rem; }
+
+/* Light theme leftovers: text that was almost the same colour as its background */
+.console-output .diff-row { background: #1d2b4a; color: #f1f5f9; }
+.console-output .diff-row.pass { border-left-color: #34d399; }
+.console-output .diff-row.fail { border-left-color: #f87171; }
+.line-numbers { color: #94a3b8; }
+.nav-pill.current,
+.hub-link-title,
+.url-analysis-box h4 { color: #92400e; }
+#prob-solution-box { color: #f1f5f9; }
