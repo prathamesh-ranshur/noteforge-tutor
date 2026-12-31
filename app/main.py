@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import random
@@ -117,6 +118,8 @@ class BankQuizRequest(BaseModel):
     interview_mode: bool = False
     auto_web_sync: bool = False
     allow_repeats: bool = False
+    # Questions this browser was shown before, oldest first.
+    recent_ids: list[str] = Field(default_factory=list, max_length=500)
 
 
 class WebQuizSyncRequest(BaseModel):
@@ -168,6 +171,7 @@ MAX_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_AUDIO_BYTES = 15 * 1024 * 1024
 ALLOWED_UPLOAD_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif", "application/pdf"})
 SYNC_COOLDOWN_SEC = 600
+TOP_UP_TIMEOUT_SEC = 25
 
 
 def create_app() -> FastAPI:
@@ -793,29 +797,10 @@ def create_app() -> FastAPI:
     ) -> dict:
         limit(request, "generate")
         sid = session_id(request)
-        result = generate_bank_quiz(
-                session_id=sid,
-            topic=req.topic,
-            difficulty=req.difficulty,
-            question_type=req.question_type,
-            count=req.count,
-            query=req.query,
-            interview_mode=req.interview_mode,
-        )
         live_settings = get_settings()
-        deficit = req.count - int(result.get("returned_count", 0))
-        if deficit > 0 and live_settings.google_api_key:
-            effective_type = "mixed" if req.interview_mode else req.question_type
-            await ensure_question_deficit(
-                topic=req.topic,
-                difficulty=req.difficulty,
-                question_type=effective_type,
-                deficit=deficit,
-                session_id=sid,
-                db=application.state.db,
-                settings=live_settings,
-            )
-            result = generate_bank_quiz(
+
+        def build(final: bool) -> dict:
+            return generate_bank_quiz(
                 session_id=sid,
                 topic=req.topic,
                 difficulty=req.difficulty,
@@ -824,25 +809,29 @@ def create_app() -> FastAPI:
                 query=req.query,
                 interview_mode=req.interview_mode,
                 allow_repeats=req.allow_repeats,
+                recent_ids=req.recent_ids,
+                fill_other_types=final,
             )
-        elif deficit > 0 and not live_settings.google_api_key:
-            if req.allow_repeats and result.get("returned_count", 0) > 0:
-                result = generate_bank_quiz(
-                session_id=sid,
-                    topic=req.topic,
-                    difficulty=req.difficulty,
-                    question_type=req.question_type,
-                    count=req.count,
-                    query=req.query,
-                    interview_mode=req.interview_mode,
-                    allow_repeats=True,
+
+        deficit = req.count - build(final=False)["returned_count"]
+        if deficit > 0 and live_settings.google_api_key and not req.query.strip():
+            try:
+                # Leave time to answer before the host's 60-second limit. Batches saved so far are kept.
+                await asyncio.wait_for(
+                    ensure_question_deficit(
+                        topic=req.topic,
+                        difficulty=req.difficulty,
+                        question_type="mixed" if req.interview_mode else req.question_type,
+                        deficit=deficit,
+                        session_id=sid,
+                        db=application.state.db,
+                        settings=live_settings,
+                    ),
+                    timeout=TOP_UP_TIMEOUT_SEC,
                 )
-            else:
-                result["notice"] = (
-                    f"{result.get('notice') or ''} "
-                    "(Live web sync skipped: GOOGLE_API_KEY not loaded in server environment.)"
-                ).strip()
-        else:
+            except TimeoutError:
+                logger.warning("question top-up stopped at its time limit")
+        elif deficit <= 0:
             background_tasks.add_task(
                 _silent_background_web_sync,
                 req.topic,
@@ -850,7 +839,7 @@ def create_app() -> FastAPI:
                 sid,
                 6,
             )
-        return result
+        return build(final=True)
 
     @application.post("/quiz/bank/code-check")
     async def quiz_bank_code_check(req: BankCodeCheckRequest, request: Request) -> dict:

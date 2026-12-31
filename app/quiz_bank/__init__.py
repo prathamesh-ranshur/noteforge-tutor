@@ -8,6 +8,7 @@ from app.gfg_bank import GFG_PROBLEMS
 from app.quiz_bank.data_ai_cloud import AI_CLOUD_QUESTIONS
 from app.quiz_bank.data_core import CORE_QUESTIONS
 from app.quiz_bank.data_expansion import EXPANSION_QUESTIONS
+from app.quiz_bank.data_topics import build_topic_questions
 
 ALL_TOPICS: list[dict[str, str]] = [
     {"id": "python", "name": "Python Docs & Core Python"},
@@ -64,6 +65,7 @@ QUESTION_BANK: list[dict[str, Any]] = (
     + AI_CLOUD_QUESTIONS
     + EXPANSION_QUESTIONS
     + _bridge_gfg_coding_questions()
+    + build_topic_questions({t["id"]: t["name"] for t in ALL_TOPICS})
 )
 
 _QUESTION_BY_ID: dict[str, dict[str, Any]] = {}

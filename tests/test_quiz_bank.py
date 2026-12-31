@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 import unittest
@@ -130,6 +131,9 @@ class TestBuiltInQuizBank(unittest.TestCase):
             os.environ["GOOGLE_API_KEY"] = ""
 
     def test_generate_tops_up_deficit_via_mocked_web_sync(self) -> None:
+        built_in = sum(
+            (q["topic"], q["difficulty"], q["type"]) == ("sql", "easy", "mcq") for q in get_question_bank()
+        )
         os.environ["GOOGLE_API_KEY"] = "test-key-not-real"
         fake_mcqs = [
             {
@@ -153,11 +157,11 @@ class TestBuiltInQuizBank(unittest.TestCase):
             ):
                 resp = self.client.post(
                     "/quiz/bank/generate",
-                    json={"topic": "sql", "difficulty": "easy", "question_type": "mcq", "count": 5},
+                    json={"topic": "sql", "difficulty": "easy", "question_type": "mcq", "count": built_in + 5},
                 )
             self.assertEqual(resp.status_code, 200)
             data = resp.json()
-            self.assertEqual(data["returned_count"], 5)
+            self.assertEqual(data["returned_count"], built_in + 5)
             self.assertTrue(all(q["type"] == "mcq" and q["difficulty"] == "easy" for q in data["questions"]))
         finally:
             os.environ["GOOGLE_API_KEY"] = ""
@@ -173,38 +177,55 @@ class TestBuiltInQuizBank(unittest.TestCase):
         self.assertEqual(len(rescued), 1)
         self.assertEqual(rescued[0]["question"], "Valid Q1?")
 
-    def test_allow_repeats_fills_count_with_independent_slots_and_grades(self) -> None:
-        resp = self.client.post(
-            "/quiz/bank/generate",
-            json={
-                "topic": "redis",
-                "difficulty": "easy",
-                "question_type": "mcq",
-                "count": 4,
-                "allow_repeats": True,
-            },
-        )
+    def _quiz(self, **body) -> dict:
+        resp = self.client.post("/quiz/bank/generate", json={"count": 10, **body})
         self.assertEqual(resp.status_code, 200)
-        data = resp.json()
-        self.assertEqual(data["returned_count"], 4)
-        self.assertGreaterEqual(data["repeated_count"], 1)
-        ids = [q["id"] for q in data["questions"]]
-        self.assertEqual(len(ids), len(set(ids)))
+        return resp.json()
 
-        submit = self.client.post(
-            "/quiz/bank/submit",
-            json={
-                "question_ids": ids,
-                "answers": {qid: self._position(qid, 0) for qid in ids},
-                "hints_used_by_q": {},
-                "elapsed_sec": 30,
-                "coding_passed_ids": [],
-            },
-        )
-        self.assertEqual(submit.status_code, 200)
-        res = submit.json()
-        self.assertEqual(res["total_questions"], 4)
-        self.assertEqual(res["correct"], 4)
+    def test_every_topic_and_level_gives_ten_different_questions(self) -> None:
+        for topic in (t["id"] for t in ALL_TOPICS):
+            for level in ("easy", "medium", "advanced"):
+                for allow in (True, False):
+                    with self.subTest(topic=topic, level=level, allow=allow):
+                        qs = self._quiz(topic=topic, difficulty=level, allow_repeats=allow)["questions"]
+                        self.assertEqual(len({q["question"] for q in qs}), 10)
+                        self.assertEqual({(q["topic"], q["difficulty"]) for q in qs}, {(topic, level)})
+
+    def test_earlier_questions_return_only_occasionally(self) -> None:
+        first = [q["id"] for q in self._quiz(topic="chromadb")["questions"]]
+        without = self._quiz(topic="chromadb", recent_ids=first)
+        self.assertEqual((without["repeated_count"], without["returned_count"]), (0, 10))
+        with_review = self._quiz(topic="chromadb", recent_ids=first, allow_repeats=True)
+        self.assertEqual((with_review["repeated_count"], with_review["returned_count"]), (2, 10))
+
+    def test_missed_questions_are_reviewed_first(self) -> None:
+        first = [q["id"] for q in self._quiz(topic="redis")["questions"]]
+        self.client.post("/quiz/bank/submit", json={"question_ids": first[:1], "answers": {}})
+        again = [q["id"] for q in self._quiz(topic="redis", recent_ids=first, allow_repeats=True)["questions"]]
+        self.assertIn(first[0], again)
+
+    def test_when_all_are_seen_the_oldest_return_with_a_notice(self) -> None:
+        bank = [q["id"] for q in get_question_bank() if (q["topic"], q["difficulty"]) == ("redis", "easy")]
+        data = self._quiz(topic="redis", difficulty="easy", count=5, recent_ids=bank)
+        self.assertEqual({q["id"] for q in data["questions"]}, set(bank[:5]))
+        self.assertIn("already seen", data["notice"])
+
+    def test_rare_type_is_topped_up_at_the_same_level(self) -> None:
+        data = self._quiz(topic="chromadb", difficulty="easy", question_type="coding")
+        self.assertEqual(data["matching_count"], 0)
+        self.assertEqual({q["difficulty"] for q in data["questions"]}, {"easy"})
+        self.assertIn("other types", data["notice"])
+
+    def test_slow_top_up_still_returns_a_quiz(self) -> None:
+        async def never(**_: object) -> None:
+            await asyncio.sleep(30)
+
+        with (
+            patch.dict(os.environ, {"GOOGLE_API_KEY": "test-key-not-real"}),
+            patch("app.main.TOP_UP_TIMEOUT_SEC", 0.05),
+            patch("app.main.ensure_question_deficit", never),
+        ):
+            self.assertGreaterEqual(self._quiz(topic="redis", difficulty="easy", count=40)["returned_count"], 10)
 
 
 if __name__ == "__main__":
