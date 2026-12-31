@@ -19,6 +19,24 @@ pip install pytest
 pytest -v
 ```
 
+## Evals
+
+```bash
+python -m evals.run          # injection, redaction, retrieval, and grading checks; no network (also in CI)
+python -m evals.run --live   # adds Gemini grading and tutor checks; needs GOOGLE_API_KEY and uses quota
+```
+
+Cases live in `evals/cases.json`. Add one whenever you find a wrong or unsafe answer.
+
+## Security notes
+
+- **Sessions:** each browser gets a random HttpOnly cookie, and notes, progress, and citations are scoped to it. Set `SINGLE_USER_MODE=true` to use one local workspace, including notes saved by older versions.
+- **Spending:** every Gemini request counts towards `AI_DAILY_LIMIT` and `AI_DAILY_LIMIT_PER_CLIENT`. On Vercel, rate limits and counts are kept per instance and reset with it, so also set a quota on the API key itself.
+- **Access key:** when `APP_API_KEY` is set, every route except the page and `/health` needs it. The page asks for it.
+- **Code execution:** the server runner is restricted but is not a true security boundary. Keep `ALLOW_SERVER_CODE_EXEC=false` on public hosts; code then runs in the browser with Pyodide.
+- **Prompt injection:** pattern checks are only a first filter. Notes and web pages are also redacted, fenced as untrusted, and kept out of the system prompt.
+- **Vector search:** `pip install -e ".[vector]"` enables ChromaDB. Without it, notes use keyword search.
+
 ## Deploy Free on Vercel
 
 1. Push to GitHub and import into Vercel (or run `npx vercel --prod`).

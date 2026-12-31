@@ -9,7 +9,9 @@ import time
 import httpx
 
 from app.config import Settings
+from app.gemini import SAFETY_SETTINGS, consume_ai_call, extract_text
 from app.schemas import BrainExplainResponse
+from app.security import UNTRUSTED_RULE, wrap_untrusted
 
 logger = logging.getLogger(__name__)
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -72,11 +74,12 @@ async def explain_simply(
         "You are NoteForge Tutor's LLM Brain. Explain concepts in simple, everyday English: "
         "short sentences, zero jargon walls, one concrete real-world analogy, one tiny worked example, "
         "one check-for-understanding question, and a clean Mermaid flowchart with double-quoted node labels. "
-        "Return ONLY valid JSON with keys: plain_explanation, analogy, example, check_question, mermaid_diagram."
+        "Return ONLY valid JSON with keys: plain_explanation, analogy, example, check_question, mermaid_diagram. "
+        + UNTRUSTED_RULE
     )
     user_prompt = (
         f"Topic: {topic}\n"
-        f"Notes Context: {context or 'None provided'}\n"
+        f"Notes Context: {wrap_untrusted('notes', context) if context else 'None provided'}\n"
         f"Learner Question: {question or 'Explain this simply like I am new to it.'}"
     )
 
@@ -92,11 +95,13 @@ async def explain_simply(
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": generation_config,
+        "safetySettings": SAFETY_SETTINGS,
     }
 
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=45.0) as client:
+            consume_ai_call()
             resp = await client.post(
                 url,
                 headers={"x-goog-api-key": settings.google_api_key},
@@ -114,7 +119,7 @@ async def explain_simply(
                 usage.get("promptTokenCount"),
                 usage.get("candidatesTokenCount"),
             )
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            text = extract_text(body)
             parsed = json.loads(text)
             return BrainExplainResponse(
                 topic=topic,

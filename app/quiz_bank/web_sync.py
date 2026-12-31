@@ -9,15 +9,19 @@ import logging
 import re
 import time
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
+from fastapi import HTTPException, status
 
-from app.chat_web import GEMINI_GEN_URL, MAX_REDIRECTS, extract_clean_text, validate_public_url
+from app.chat_web import GEMINI_GEN_URL, extract_clean_text
+from app.code_runner import run_code_sandboxed
 from app.config import Settings
-from app.db import NoteForgeDB
+from app.db import GLOBAL_KEY, NoteForgeDB
+from app.gemini import SAFETY_SETTINGS, AIBudgetExceeded, consume_ai_call, extract_text
 from app.quiz_bank import ALL_TOPICS, register_dynamic_questions
-from app.security import redact_secrets
+from app.safe_fetch import fetch_public_page
+from app.security import UNTRUSTED_RULE, redact_secrets, wrap_untrusted
 
 logger = logging.getLogger(__name__)
 
@@ -87,25 +91,19 @@ TOPIC_WEB_SOURCES: dict[str, list[str]] = {
     ],
 }
 
+# Synced questions are shared by every visitor, so custom URLs are limited to these documentation hosts.
+TRUSTED_DOC_HOSTS: frozenset[str] = frozenset(
+    urlparse(u).hostname or "" for urls in TOPIC_WEB_SOURCES.values() for u in urls
+)
+
 VALID_DIFFICULTIES = {"easy", "medium", "advanced"}
 VALID_TYPES = {"mcq", "multiselect", "output", "debugging", "interview", "scenario", "coding"}
 
 
 async def fetch_live_web_text(url: str) -> tuple[str, str]:
     """Fetch a public doc page in real time with per-hop SSRF validation and extract clean text."""
-    current_url = validate_public_url(url)
-    headers = {"User-Agent": "NoteForgeTutor-WebSync/1.2 (+https://noteforge-tutor.vercel.app)"}
-    async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
-        for _ in range(MAX_REDIRECTS + 1):
-            resp = await client.get(current_url, headers=headers)
-            if resp.is_redirect and "location" in resp.headers:
-                current_url = validate_public_url(urljoin(current_url, resp.headers["location"]))
-                continue
-            resp.raise_for_status()
-            body = resp.text[:220_000]
-            break
-        else:
-            raise RuntimeError(f"Too many redirects while fetching '{url}'.")
+    page = await fetch_public_page(url, "NoteForgeTutor-WebSync/1.2 (+https://noteforge-tutor.vercel.app)")
+    current_url, body = page.url, page.text[:220_000]
     title, cleaned = extract_clean_text(body, urlparse(current_url).netloc)
     return title, redact_secrets(cleaned[:11_000])
 
@@ -291,7 +289,8 @@ async def _call_gemini_for_questions(
         if target_type == "coding":
             type_directive += (
                 " Include function_name, starter_code (valid Python def), sample_input, sample_output, "
-                "constraints, complexity, and correct_answer (complete Python 3 stdlib solution)."
+                "constraints, complexity, correct_answer (complete Python 3 solution using only basic stdlib modules), and "
+                "test_cases (array of 3-5 objects: {name, input: {argument_name: value}, expected}; JSON values only)."
             )
     else:
         type_directive = (
@@ -323,8 +322,8 @@ async def _call_gemini_for_questions(
         "- explanation (concise 1-2 sentence technical explanation)\n"
         "- hints (array of EXACTLY 3 progressive hints from gentle nudge to near-answer)\n"
         "- tags (array of 3-4 lowercase tags)\n\n"
-        f"Live Source Title: {title}\n"
-        f"Live Documentation Content:\n{web_text[:9500]}"
+        f"{UNTRUSTED_RULE}\n"
+        f"{wrap_untrusted('documentation', f'Title: {title}' + chr(10) + web_text[:9500])}"
     )
 
     payload = {
@@ -334,6 +333,7 @@ async def _call_gemini_for_questions(
             "maxOutputTokens": 6144,
             "responseMimeType": "application/json",
         },
+        "safetySettings": SAFETY_SETTINGS,
     }
 
     models_to_try = [
@@ -356,6 +356,7 @@ async def _call_gemini_for_questions(
                 finish_reason = "unknown"
                 raw_len = 0
                 try:
+                    consume_ai_call()
                     resp = await client.post(
                         url,
                         headers={"x-goog-api-key": settings.google_api_key},
@@ -389,7 +390,7 @@ async def _call_gemini_for_questions(
                         usage.get("promptTokenCount"),
                         usage.get("candidatesTokenCount"),
                     )
-                    raw_text = cand0["content"]["parts"][0]["text"]
+                    raw_text = extract_text(body)
                     raw_len = len(raw_text)
                     parsed = _extract_json_payload(raw_text)
                     q_list = parsed.get("questions", []) if isinstance(parsed, dict) else parsed
@@ -397,6 +398,8 @@ async def _call_gemini_for_questions(
                         return q_list, model_name
                     last_err = f"{model_name}: empty questions list"
                     break
+                except AIBudgetExceeded:
+                    raise
                 except json.JSONDecodeError as exc:
                     last_err = f"{model_name}: JSONDecodeError"
                     logger.warning(
@@ -426,6 +429,66 @@ async def _call_gemini_for_questions(
     raise RuntimeError(f"Gemini web question synthesis failed ({last_err})")
 
 
+async def _verify_choice_questions(questions: list[dict[str, Any]], settings: Settings) -> set[str]:
+    """Have the model answer choice questions without seeing the key; return ids where it agrees."""
+    if not questions:
+        return set()
+    listing = [{"item": n, "type": q["type"], "question": q["question"], "options": q["options"]} for n, q in enumerate(questions)]
+    payload = {
+        "systemInstruction": {"parts": [{"text": (
+            "Answer each technical question yourself. 'mcq' has exactly one correct option; 'multiselect' may have several. "
+            "If a question is ambiguous or no option is right, return an empty list. "
+            'Return ONLY JSON: {"answers": [{"item": int, "correct": [0-based option indexes]}]}. ' + UNTRUSTED_RULE
+        )}]},
+        "contents": [{"role": "user", "parts": [{"text": wrap_untrusted("questions", json.dumps(listing))}]}],
+        "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+        "safetySettings": SAFETY_SETTINGS,
+    }
+    consume_ai_call()
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        resp = await client.post(
+            GEMINI_GEN_URL.format(model=settings.gemini_vision_model),
+            headers={"x-goog-api-key": settings.google_api_key},
+            json=payload,
+        )
+        resp.raise_for_status()
+        parsed = _extract_json_payload(extract_text(resp.json()))
+    agreed: set[str] = set()
+    for ans in parsed.get("answers", []) if isinstance(parsed, dict) else []:
+        index = ans.get("item") if isinstance(ans, dict) else None
+        if type(index) is int and 0 <= index < len(questions) and isinstance(ans.get("correct"), list):
+            key = questions[index]["correct_answer"]
+            if sorted(map(str, ans["correct"])) == sorted(map(str, key if isinstance(key, list) else [key])):
+                agreed.add(questions[index]["id"])
+    return agreed
+
+
+def _coding_solution_passes(q: dict[str, Any], settings: Settings) -> bool:
+    """Only keep generated coding questions whose own solution passes their own tests."""
+    tests = q["test_cases"]
+    if not settings.allow_server_code_exec or len(tests) < 2:
+        return False
+    if not all(isinstance(t, dict) and isinstance(t.get("input"), dict) and "expected" in t for t in tests):
+        return False
+    spec = {"id": q["id"], "function_name": q["function_name"], "sample_tests": tests}
+    return run_code_sandboxed(spec, q["correct_answer"], timeout_sec=settings.code_timeout_sec).all_passed
+
+
+async def filter_verified_questions(questions: list[dict[str, Any]], settings: Settings) -> list[dict[str, Any]]:
+    """Drop generated questions whose answers could not be confirmed. Fails closed."""
+    choice = [q for q in questions if q["type"] in {"mcq", "multiselect"}]
+    try:
+        confirmed = await _verify_choice_questions(choice, settings)
+    except Exception as exc:
+        logger.warning("web_sync verification failed (%s); dropping %d choice questions.", type(exc).__name__, len(choice))
+        confirmed = set()
+    for q in questions:
+        if q["type"] == "coding" and await asyncio.to_thread(_coding_solution_passes, q, settings):
+            confirmed.add(q["id"])
+    checked_types = {"mcq", "multiselect", "coding"}
+    return [q for q in questions if q["type"] not in checked_types or q["id"] in confirmed]
+
+
 async def sync_web_questions_for_topic(
     topic: str,
     db: NoteForgeDB,
@@ -435,13 +498,14 @@ async def sync_web_questions_for_topic(
     custom_url: str = "",
     target_type: str = "mixed",
     strict_difficulty: bool = False,
+    session_id: str = GLOBAL_KEY,
 ) -> dict[str, Any]:
     """Fetch live web docs for a topic, generate adaptive questions via Gemini, persist to SQLite, and hot-load."""
     topic_key = topic.strip().lower()
     if topic_key not in TOPIC_WEB_SOURCES:
         topic_key = "python"
 
-    stats = db.get_topic_stats(topic_key)
+    stats = db.get_topic_stats(topic_key, session_id)
     effective_diff = (
         stats["target_difficulty"]
         if target_difficulty == "adaptive"
@@ -457,6 +521,14 @@ async def sync_web_questions_for_topic(
             "total_web_questions": db.count_web_questions(),
             "message": "Set GOOGLE_API_KEY in .env to enable real-time web question syncing.",
         }
+
+    if custom_url.strip():
+        parsed_url = urlparse(custom_url.strip())
+        if parsed_url.scheme != "https" or parsed_url.hostname not in TRUSTED_DOC_HOSTS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Custom sync URLs must be https links to one of the supported documentation sites.",
+            )
 
     urls = TOPIC_WEB_SOURCES[topic_key]
     cursor = stats["sync_cursor"] % len(urls)
@@ -513,6 +585,8 @@ async def sync_web_questions_for_topic(
             if norm:
                 validated.append(norm)
 
+    generated_count = len(validated)
+    validated = await filter_verified_questions(validated, settings)
     newly_saved = db.save_web_questions(validated)
     registered = register_dynamic_questions(newly_saved)
     db.advance_sync_cursor(topic_key)
@@ -525,7 +599,8 @@ async def sync_web_questions_for_topic(
         "source_title": title,
         "target_difficulty": effective_diff,
         "model": used_model,
-        "generated_count": len(validated),
+        "generated_count": generated_count,
+        "rejected_count": generated_count - len(validated),
         "added_count": len(newly_saved),
         "registered_in_memory": registered,
         "total_web_questions": db.count_web_questions(),
@@ -539,6 +614,7 @@ async def ensure_question_deficit(
     deficit: int,
     db: NoteForgeDB,
     settings: Settings,
+    session_id: str = GLOBAL_KEY,
 ) -> dict[str, Any]:
     """Synchronously top up exact (topic, difficulty, type) questions via live web sync so 1-40 requests fill cleanly."""
     if deficit <= 0 or not settings.google_api_key:
@@ -564,6 +640,7 @@ async def ensure_question_deficit(
                 batch_size=batch,
                 target_type=question_type if question_type in VALID_TYPES else "mixed",
                 strict_difficulty=strict_diff,
+                session_id=session_id,
             )
             added = int(res.get("added_count", 0))
             total_added += added

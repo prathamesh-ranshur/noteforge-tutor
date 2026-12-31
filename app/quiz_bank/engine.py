@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import random
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from typing import Any
 
+from app.answer_grader import OPEN_TYPES, OpenGrade, keyword_estimate
 from app.code_runner import run_code_sandboxed
 from app.quiz_bank import ALL_TOPICS, get_question_bank, get_question_by_id, get_web_synced_count
 
@@ -80,10 +82,49 @@ class AdaptiveQuizTracker:
         self.seen_ids.clear()
 
 
-ADAPTIVE_TRACKER = AdaptiveQuizTracker()
+MAX_TRACKERS = 1000
+_TRACKERS: OrderedDict[str, AdaptiveQuizTracker] = OrderedDict()
 
 
-def get_bank_metadata() -> dict[str, Any]:
+def get_tracker(session_id: str) -> AdaptiveQuizTracker:
+    """Return one visitor's tracker, dropping the least recently used beyond the cap."""
+    tracker = _TRACKERS.setdefault(session_id, AdaptiveQuizTracker())
+    _TRACKERS.move_to_end(session_id)
+    while len(_TRACKERS) > MAX_TRACKERS:
+        _TRACKERS.popitem(last=False)
+    return tracker
+
+
+def option_order(session_id: str, qid: str, count: int) -> list[int]:
+    """Stable per-visitor option order: position shown -> index in the stored question."""
+    seed = hashlib.sha256(f"{session_id}|{qid}".encode("utf-8")).digest()
+    order = list(range(count))
+    random.Random(seed).shuffle(order)
+    return order
+
+
+def _stored_index(shown: Any, order: list[int]) -> int | None:
+    """Map a submitted option position back to the stored index, or None if it is not valid."""
+    if isinstance(shown, bool):
+        return None
+    try:
+        position = int(shown)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return order[position] if 0 <= position < len(order) else None
+
+
+def coding_problem_spec(q: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": q["id"],
+        "function_name": q["function_name"],
+        "sample_tests": q.get("test_cases", []),
+        "hidden_tests": [],
+    }
+
+
+def get_bank_metadata(session_id: str) -> dict[str, Any]:
+    tracker = get_tracker(session_id)
     bank = get_question_bank()
     by_topic: dict[str, int] = defaultdict(int)
     by_diff: dict[str, int] = defaultdict(int)
@@ -92,7 +133,7 @@ def get_bank_metadata() -> dict[str, Any]:
         by_topic[q["topic"]] += 1
         by_diff[q["difficulty"]] += 1
         by_type[q["type"]] += 1
-    _, adaptive_label = ADAPTIVE_TRACKER.compute_adaptive_mix("all")
+    _, adaptive_label = tracker.compute_adaptive_mix("all")
     return {
         "total_questions": len(bank),
         "topics": [{**t, "count": by_topic[t["id"]]} for t in ALL_TOPICS],
@@ -100,13 +141,16 @@ def get_bank_metadata() -> dict[str, Any]:
         "types": dict(by_type),
         "web_synced_questions": get_web_synced_count(),
         "adaptive_status": adaptive_label,
-        "seen_count": len(ADAPTIVE_TRACKER.seen_ids),
-        "missed_queue": len(ADAPTIVE_TRACKER.missed_ids),
+        "seen_count": len(tracker.seen_ids),
+        "missed_queue": len(tracker.missed_ids),
     }
 
 
-def _strip_answers(q: dict[str, Any]) -> dict[str, Any]:
-    """Return client-safe question payload without leaking answers until submission."""
+def _strip_answers(q: dict[str, Any], session_id: str) -> dict[str, Any]:
+    """Return client-safe question payload, with options shuffled and answers withheld until submission."""
+    options = q.get("options")
+    if options:
+        options = [options[i] for i in option_order(session_id, q["id"], len(options))]
     return {
         "id": q["id"],
         "topic": q["topic"],
@@ -115,7 +159,7 @@ def _strip_answers(q: dict[str, Any]) -> dict[str, Any]:
         "difficulty": q["difficulty"],
         "type": q["type"],
         "question": q["question"],
-        "options": q.get("options"),
+        "options": options,
         "starter_code": q.get("starter_code"),
         "function_name": q.get("function_name"),
         "sample_input": q.get("sample_input"),
@@ -146,6 +190,7 @@ def _matches_query(q: dict[str, Any], query: str) -> bool:
 
 
 def generate_bank_quiz(
+    session_id: str,
     topic: str = "all",
     difficulty: str = "mixed",
     question_type: str = "mixed",
@@ -156,6 +201,7 @@ def generate_bank_quiz(
 ) -> dict[str, Any]:
     """Select questions dynamically with adaptive difficulty & missed/unseen prioritization."""
     pool = list(get_question_bank())
+    tracker = get_tracker(session_id)
 
     if topic and topic != "all":
         pool = [q for q in pool if q["topic"] == topic]
@@ -173,11 +219,11 @@ def generate_bank_quiz(
     if not use_adaptive:
         pool = [q for q in pool if q["difficulty"] == difficulty]
 
-    pool.sort(key=ADAPTIVE_TRACKER.priority_key)
+    pool.sort(key=tracker.priority_key)
 
     selected: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    adaptive_mix, adaptive_label = ADAPTIVE_TRACKER.compute_adaptive_mix(topic or "all")
+    adaptive_mix, adaptive_label = tracker.compute_adaptive_mix(topic or "all")
 
     if use_adaptive and pool:
         buckets = {
@@ -229,7 +275,7 @@ def generate_bank_quiz(
         "interview_mode": interview_mode,
         "adaptive_summary": adaptive_label if use_adaptive else f"Fixed difficulty: {difficulty.upper()}",
         "notice": notice,
-        "questions": [_strip_answers(q) for q in selected],
+        "questions": [_strip_answers(q, session_id) for q in selected],
     }
 
 
@@ -245,14 +291,8 @@ def run_bank_coding_question(
     if not q or q["type"] != "coding":
         return {"error": "Coding question not found.", "all_passed": False, "results": []}
 
-    problem_spec = {
-        "id": q["id"],
-        "function_name": q["function_name"],
-        "sample_tests": q.get("test_cases", []),
-        "hidden_tests": [],
-    }
     res = run_code_sandboxed(
-        problem=problem_spec,
+        problem=coding_problem_spec(q),
         code=code,
         mode="samples",
         timeout_sec=timeout_sec,
@@ -262,13 +302,22 @@ def run_bank_coding_question(
 
 
 def grade_and_analyze_quiz(
+    session_id: str,
     answers: dict[str, Any],
     question_ids: list[str],
     hints_used_by_q: dict[str, int],
     elapsed_sec: int,
     coding_passed_ids: list[str],
+    open_grades: dict[str, OpenGrade] | None = None,
+    coding_verified: bool = False,
 ) -> dict[str, Any]:
-    """Grade all question formats, update AdaptiveQuizTracker, and produce full performance analytics."""
+    """Grade all question formats, update this visitor's tracker, and produce performance analytics.
+
+    coding_passed_ids must already be server-verified when coding_verified is True; otherwise the
+    result is labelled as self-reported (the browser ran the tests).
+    """
+    tracker = get_tracker(session_id)
+    open_grades = open_grades or {}
     total = len(question_ids)
     correct = 0
     incorrect = 0
@@ -293,27 +342,31 @@ def grade_and_analyze_quiz(
         q_type = q["type"]
         is_attempted = user_ans not in (None, "", [])
         is_correct = False
+        grading_method = "exact"
+        feedback = ""
+        opts = q.get("options") or []
+        order = option_order(session_id, qid, len(opts))
 
         if is_attempted:
             if q_type == "mcq":
-                is_correct = int(user_ans) == int(q["correct_answer"])
+                is_correct = _stored_index(user_ans, order) == int(q["correct_answer"])
             elif q_type == "multiselect":
-                expected_set = sorted(int(x) for x in q["correct_answer"])
-                got_set = sorted(int(x) for x in (user_ans if isinstance(user_ans, list) else []))
-                is_correct = got_set == expected_set
+                chosen_ids = {_stored_index(x, order) for x in (user_ans if isinstance(user_ans, list) else [])}
+                is_correct = chosen_ids == {int(x) for x in q["correct_answer"]}
             elif q_type == "output":
                 norm = str(user_ans).strip().replace(" ", "")
                 accepted = [str(a).strip().replace(" ", "") for a in q.get("accepted_answers", [q["correct_answer"]])]
                 is_correct = norm in accepted
             elif q_type == "coding":
                 is_correct = qid in coding_passed_set
-            else:
-                text_low = str(user_ans).lower()
-                kws = [k.lower() for k in q.get("keywords", [])]
-                hits = sum(1 for k in kws if k in text_low)
-                is_correct = hits >= max(1, math.ceil(len(kws) * 0.4)) if kws else len(text_low) >= 20
+                grading_method = "server-tests" if coding_verified else "self-reported"
+            elif q_type in OPEN_TYPES:
+                grade = open_grades.get(qid) or OpenGrade(
+                    keyword_estimate(str(user_ans), q.get("keywords", [])), "keyword-estimate"
+                )
+                is_correct, grading_method, feedback = grade.is_correct, grade.method, grade.feedback
 
-        ADAPTIVE_TRACKER.record_result(q["topic"], qid, is_correct)
+        tracker.record_result(q["topic"], qid, is_correct)
 
         if not is_attempted:
             unattempted += 1
@@ -335,17 +388,17 @@ def grade_and_analyze_quiz(
             diff_stats[q["difficulty"]]["correct"] += 1
             type_stats[q_type]["correct"] += 1
 
-        opts = q.get("options") or []
+        shown_opts = [opts[i] for i in order]
         if q_type == "mcq" and opts:
-            c_idx = int(q["correct_answer"])
+            c_idx = order.index(int(q["correct_answer"]))
             correct_display = (
-                f"{chr(65 + c_idx)}. {opts[c_idx]}"
+                f"{chr(65 + c_idx)}. {shown_opts[c_idx]}"
                 if 0 <= c_idx < len(opts)
                 else str(q["correct_answer"])
             )
         elif q_type == "multiselect" and opts:
             correct_display = " | ".join(
-                f"{chr(65 + i)}. {opts[i]}" for i in q["correct_answer"] if 0 <= i < len(opts)
+                f"{chr(65 + i)}. {shown_opts[i]}" for i in sorted(order.index(a) for a in q["correct_answer"])
             )
         else:
             correct_display = str(q["correct_answer"])
@@ -356,7 +409,7 @@ def grade_and_analyze_quiz(
             try:
                 u_idx = int(user_ans)
                 user_display = (
-                    f"{chr(65 + u_idx)}. {opts[u_idx]}"
+                    f"{chr(65 + u_idx)}. {shown_opts[u_idx]}"
                     if 0 <= u_idx < len(opts)
                     else str(user_ans)
                 )
@@ -365,9 +418,9 @@ def grade_and_analyze_quiz(
         elif q_type == "multiselect" and opts:
             raw_list = user_ans if isinstance(user_ans, list) else []
             chosen = [
-                f"{chr(65 + int(i))}. {opts[int(i)]}"
-                for i in sorted(raw_list)
-                if str(i).isdigit() and 0 <= int(i) < len(opts)
+                f"{chr(65 + i)}. {shown_opts[i]}"
+                for i in range(len(opts))
+                if i in raw_list
             ]
             user_display = " | ".join(chosen) if chosen else "Not attempted"
         else:
@@ -384,6 +437,8 @@ def grade_and_analyze_quiz(
                 "question": q["question"],
                 "is_correct": is_correct,
                 "status": status_label,
+                "grading_method": grading_method,
+                "feedback": feedback,
                 "user_answer": user_ans,
                 "user_answer_display": user_display,
                 "correct_answer": correct_display,
@@ -411,7 +466,7 @@ def grade_and_analyze_quiz(
         for name, st in topic_stats.items()
         if st["total"] > 0 and (st["correct"] / st["total"]) < 0.7
     ]
-    _, next_adaptive_label = ADAPTIVE_TRACKER.compute_adaptive_mix("all")
+    _, next_adaptive_label = tracker.compute_adaptive_mix("all")
     recommendations = (
         [
             f"Practice more Easy -> Medium questions in: {', '.join(weak_topics)}.",
@@ -432,6 +487,7 @@ def grade_and_analyze_quiz(
         "percentage": pct,
         "assessment": assessment,
         "elapsed_sec": elapsed_sec,
+        "coding_verification": "server-tests" if coding_verified else "self-reported",
         "hints_used": total_hints,
         "coding_passed": len(coding_passed_set.intersection(question_ids)),
         "topic_performance": dict(topic_stats),

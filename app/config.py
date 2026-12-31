@@ -53,6 +53,10 @@ class Settings:
     code_max_output_bytes: int = int(os.getenv("CODE_MAX_OUTPUT_BYTES", "8192"))
     rate_limit_window_sec: int = int(os.getenv("RATE_LIMIT_WINDOW_SEC", "60"))
     rate_limit_max_requests: int = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "30"))
+    ai_daily_limit: int = int(os.getenv("AI_DAILY_LIMIT", "300"))
+    ai_daily_limit_per_client: int = int(os.getenv("AI_DAILY_LIMIT_PER_CLIENT", "60"))
+    trust_proxy_headers: bool = _as_bool(os.getenv("TRUST_PROXY_HEADERS"), default=bool(os.getenv("VERCEL")))
+    single_user_mode: bool = _as_bool(os.getenv("SINGLE_USER_MODE"), default=False)
 
     @property
     def llm_mode(self) -> str:
@@ -89,4 +93,8 @@ def get_settings() -> Settings:
         code_max_output_bytes=int(os.getenv("CODE_MAX_OUTPUT_BYTES", "8192")),
         rate_limit_window_sec=int(os.getenv("RATE_LIMIT_WINDOW_SEC", "60")),
         rate_limit_max_requests=int(os.getenv("RATE_LIMIT_MAX_REQUESTS", "30")),
+        ai_daily_limit=int(os.getenv("AI_DAILY_LIMIT", "300")),
+        ai_daily_limit_per_client=int(os.getenv("AI_DAILY_LIMIT_PER_CLIENT", "60")),
+        trust_proxy_headers=_as_bool(os.getenv("TRUST_PROXY_HEADERS"), default=is_vercel),
+        single_user_mode=_as_bool(os.getenv("SINGLE_USER_MODE"), default=False),
     )
