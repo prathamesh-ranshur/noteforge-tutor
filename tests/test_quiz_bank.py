@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.quiz_bank import ALL_TOPICS, get_question_bank
+from app.quiz_bank import ALL_TOPICS, get_question_bank, get_question_by_id
+from app.quiz_bank.engine import option_order
 
 
 class TestBuiltInQuizBank(unittest.TestCase):
@@ -26,6 +27,15 @@ class TestBuiltInQuizBank(unittest.TestCase):
     def tearDown(self) -> None:
         self.app.state.chroma_gfg.close()
         self._tmpdir.cleanup()
+
+    @staticmethod
+    async def _confirm_all(questions: list[dict], settings: object) -> set[str]:
+        return {q["id"] for q in questions}
+
+    def _position(self, qid: str, stored_index: int) -> int:
+        """Where this visitor sees a stored option."""
+        options = get_question_by_id(qid.split("#r", 1)[0])["options"]
+        return option_order(self.client.cookies["nf_session"], qid, len(options)).index(stored_index)
 
     def test_all_11_topics_covered_with_unique_ids_and_3_hints(self) -> None:
         bank = get_question_bank()
@@ -62,11 +72,12 @@ class TestBuiltInQuizBank(unittest.TestCase):
         self.assertEqual(code_resp.status_code, 200)
         self.assertTrue(code_resp.json()["all_passed"])
 
+        right, wrong = self._position("py_e_03", 0), self._position("sql_e_01", 1)
         submit = self.client.post(
             "/quiz/bank/submit",
             json={
                 "question_ids": ["py_e_01", "py_e_03", "sql_e_01"],
-                "answers": {"py_e_01": "def clean_and_sort(nums): return sorted(set(nums))", "py_e_03": 0, "sql_e_01": 1},
+                "answers": {"py_e_01": "def clean_and_sort(nums): return sorted(set(nums))", "py_e_03": right, "sql_e_01": wrong},
                 "hints_used_by_q": {"py_e_01": 1},
                 "elapsed_sec": 95,
                 "coding_passed_ids": ["py_e_01"],
@@ -106,6 +117,7 @@ class TestBuiltInQuizBank(unittest.TestCase):
         try:
             with (
                 patch("app.quiz_bank.web_sync.fetch_live_web_text", AsyncMock(return_value=("Redis Streams", "XADD appends entries to streams." * 10))),
+                patch("app.quiz_bank.web_sync._verify_choice_questions", AsyncMock(side_effect=self._confirm_all)),
                 patch("app.quiz_bank.web_sync._call_gemini_for_questions", AsyncMock(return_value=(fake_q, "gemini-3.5-flash-lite"))),
             ):
                 synced = self.client.post("/quiz/bank/web-sync", json={"topic": "redis", "difficulty": "adaptive", "batch_size": 5})
@@ -136,6 +148,7 @@ class TestBuiltInQuizBank(unittest.TestCase):
         try:
             with (
                 patch("app.quiz_bank.web_sync.fetch_live_web_text", AsyncMock(return_value=("Postgres Indexes", "B-tree indexes speed up queries." * 10))),
+                patch("app.quiz_bank.web_sync._verify_choice_questions", AsyncMock(side_effect=self._confirm_all)),
                 patch("app.quiz_bank.web_sync._call_gemini_for_questions", AsyncMock(return_value=(fake_mcqs, "gemini-3.5-flash-lite"))),
             ):
                 resp = self.client.post(
@@ -182,7 +195,7 @@ class TestBuiltInQuizBank(unittest.TestCase):
             "/quiz/bank/submit",
             json={
                 "question_ids": ids,
-                "answers": {qid: 0 for qid in ids},
+                "answers": {qid: self._position(qid, 0) for qid in ids},
                 "hints_used_by_q": {},
                 "elapsed_sec": 30,
                 "coding_passed_ids": [],

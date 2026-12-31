@@ -36,7 +36,7 @@
 
     let learnedTitles = [];
     try {
-      const resp = await fetch("/notes/concepts");
+      const resp = await window.nfFetch("/notes/concepts");
       if (resp.ok) {
         const concepts = await resp.json();
         learnedTitles = (concepts || []).map((c) => c.title).filter(Boolean);

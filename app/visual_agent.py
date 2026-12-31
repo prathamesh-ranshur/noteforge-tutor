@@ -10,7 +10,9 @@ from typing import Literal
 import httpx
 
 from app.config import Settings
+from app.gemini import SAFETY_SETTINGS, consume_ai_call, extract_text
 from app.schemas import VisualGuideResponse, VisualStep
+from app.security import UNTRUSTED_RULE, redact_secrets, wrap_untrusted
 
 logger = logging.getLogger(__name__)
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -86,9 +88,11 @@ async def build_visual_guide(
         f"You are NoteForge Tutor's Visual Drawer Mini-Agent. Produce a clean Mermaid {diagram_type} "
         "using double-quoted labels for flowchart nodes (e.g., S1[\"Step 1\"]) so parsing never breaks, "
         "plus 3 to 5 simple-English numbered steps. Return ONLY JSON with keys: "
-        "mermaid_diagram (string) and steps (list of {step_number, title, note, node_id})."
+        "mermaid_diagram (string) and steps (list of {step_number, title, note, node_id}). "
+        + UNTRUSTED_RULE
     )
-    user_prompt = f"Topic: {topic}\nContext: {context or 'General explanation'}"
+    safe_context = wrap_untrusted("notes", context) if context else "General explanation"
+    user_prompt = f"Topic: {redact_secrets(topic)}\nContext: {safe_context}"
 
     url = GEMINI_ENDPOINT.format(model=settings.gemini_fast_model)
     generation_config: dict[str, object] = {
@@ -102,11 +106,13 @@ async def build_visual_guide(
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": generation_config,
+        "safetySettings": SAFETY_SETTINGS,
     }
 
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=45.0) as client:
+            consume_ai_call()
             resp = await client.post(
                 url,
                 headers={"x-goog-api-key": settings.google_api_key},
@@ -124,7 +130,7 @@ async def build_visual_guide(
                 usage.get("promptTokenCount"),
                 usage.get("candidatesTokenCount"),
             )
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            text = extract_text(body)
             parsed = json.loads(text)
             steps = [VisualStep(**item) for item in parsed["steps"][:5]]
             if not steps:

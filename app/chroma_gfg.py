@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 
 _EMBED_DIM = 256
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+_STOPWORDS = frozenset(
+    "a an and are as at be by can do does for from how i in into is it its me my of on or should so that the their "
+    "them then there these they this to use used was we what when where which who why will with work works you your".split()
+)
 
 
 def _embed_text(text: str) -> list[float]:
@@ -46,7 +50,7 @@ class ChromaGFGStore:
         self._client: Any = None
         self._collection: Any = None
         self._notes_collection: Any = None
-        self._notes_fallback: dict[str, dict[str, str]] = {}
+        self._notes_fallback: dict[str, dict[str, dict[str, str]]] = {}
         self._init_chroma()
 
     def _init_chroma(self) -> None:
@@ -158,13 +162,14 @@ class ChromaGFGStore:
 
         return {"backend": self.backend, "count": len(pool[:limit]), "problems": pool[:limit]}
 
-    def index_note_chunks(self, chunks: list[dict[str, str]]) -> int:
+    def index_note_chunks(self, session_id: str, chunks: list[dict[str, str]]) -> int:
         """Upsert user study notes, web URL extracts, or PDF summaries into the local user_notes collection."""
         valid = [c for c in chunks if c.get("id") and c.get("text", "").strip()]
         if not valid:
             return 0
+        session_notes = self._notes_fallback.setdefault(session_id, {})
         for c in valid:
-            self._notes_fallback[c["id"]] = {
+            session_notes[c["id"]] = {
                 "id": c["id"],
                 "title": str(c.get("title", "Study Note"))[:120],
                 "text": str(c["text"])[:4000],
@@ -172,13 +177,14 @@ class ChromaGFGStore:
             }
         if self._notes_collection is not None:
             try:
-                ids = [c["id"] for c in valid]
+                ids = [f"{session_id}:{c['id']}" for c in valid]
                 docs = [f"{c.get('title', '')}. {c['text']}"[:4000] for c in valid]
                 embeddings = [_embed_text(d) for d in docs]
                 metas = [
                     {
                         "title": str(c.get("title", "Study Note"))[:120],
                         "source": str(c.get("source", "note"))[:80],
+                        "session_id": session_id,
                     }
                     for c in valid
                 ]
@@ -187,18 +193,19 @@ class ChromaGFGStore:
                 logger.warning("user_notes upsert failed (%s); kept in-memory fallback.", type(exc).__name__)
         return len(valid)
 
-    def search_notes(self, query: str, limit: int = 3) -> list[dict[str, str]]:
+    def search_notes(self, session_id: str, query: str, limit: int = 3) -> list[dict[str, str]]:
         """Retrieve top-k grounded user note chunks for RAG citations in the Gemini Tutor Chatbot."""
         q = (query or "").strip()
         if not q:
             return []
         if self._notes_collection is not None:
             try:
-                total = self._notes_collection.count()
+                total = self.notes_count(session_id)
                 if total > 0:
                     res = self._notes_collection.query(
                         query_embeddings=[_embed_text(q)],
                         n_results=min(limit, total),
+                        where={"session_id": session_id},
                     )
                     ids = (res.get("ids") or [[]])[0]
                     docs = (res.get("documents") or [[]])[0]
@@ -208,7 +215,7 @@ class ChromaGFGStore:
                         meta_d = meta or {}
                         hits.append(
                             {
-                                "id": str(cid),
+                                "id": str(cid).split(":", 1)[-1],
                                 "title": str(meta_d.get("title", "Study Note")),
                                 "source": str(meta_d.get("source", "note")),
                                 "excerpt": str(doc)[:320],
@@ -218,11 +225,12 @@ class ChromaGFGStore:
             except Exception as exc:
                 logger.warning("user_notes query failed (%s); falling back to keyword match.", type(exc).__name__)
 
-        tokens = [t for t in _TOKEN_RE.findall(q.lower()) if len(t) >= 2]
-        if not tokens or not self._notes_fallback:
+        tokens = [t for t in _TOKEN_RE.findall(q.lower()) if len(t) >= 2 and t not in _STOPWORDS]
+        session_notes = self._notes_fallback.get(session_id, {})
+        if not tokens or not session_notes:
             return []
         scored: list[tuple[int, dict[str, str]]] = []
-        for entry in self._notes_fallback.values():
+        for entry in session_notes.values():
             hay = f"{entry['title']} {entry['text']}".lower()
             score = sum(2 if t in entry["title"].lower() else 1 for t in tokens if t in hay)
             if score > 0:
@@ -238,20 +246,19 @@ class ChromaGFGStore:
             for _, e in scored[:limit]
         ]
 
-    def clear_notes(self) -> None:
-        """Remove all indexed user note chunks from ChromaDB and the in-memory fallback."""
-        self._notes_fallback.clear()
-        if self._client is not None and self._notes_collection is not None:
+    def clear_notes(self, session_id: str) -> None:
+        """Remove one visitor's indexed notes."""
+        self._notes_fallback.pop(session_id, None)
+        if self._notes_collection is not None:
             try:
-                self._client.delete_collection(name="user_notes")
-                self._notes_collection = self._client.get_or_create_collection(name="user_notes")
+                self._notes_collection.delete(where={"session_id": session_id})
             except Exception as exc:
                 logger.warning("user_notes clear failed (%s).", type(exc).__name__)
 
-    def notes_count(self) -> int:
+    def notes_count(self, session_id: str) -> int:
         if self._notes_collection is not None:
             try:
-                return int(self._notes_collection.count())
-            except Exception:
-                pass
-        return len(self._notes_fallback)
+                return len(self._notes_collection.get(where={"session_id": session_id}, include=[])["ids"])
+            except Exception as exc:
+                logger.warning("user_notes count failed (%s).", type(exc).__name__)
+        return len(self._notes_fallback.get(session_id, {}))

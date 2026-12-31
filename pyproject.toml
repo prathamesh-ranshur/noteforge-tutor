@@ -16,6 +16,9 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
 ]
+vector = [
+    "chromadb>=1.0.0",
+]
 voice-local = [
     "faster-whisper>=1.0.3",
 ]

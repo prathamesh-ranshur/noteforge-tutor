@@ -67,7 +67,7 @@
   }
 
   async function apiJson(url, options = {}) {
-    const resp = await fetch(url, {
+    const resp = await window.nfFetch(url, {
       headers: { "Content-Type": "application/json", ...(options.headers || {}) },
       ...options,
     });
@@ -602,9 +602,9 @@
     return state.pyodide;
   }
 
-  async function runWithPyodide(problemId, code, mode) {
+  async function runWithPyodide(problemId, code, mode, testsUrl) {
     const pyodide = await ensurePyodide();
-    const bundle = await apiJson(`/problems/${encodeURIComponent(problemId)}/bundle`);
+    const bundle = await apiJson(testsUrl || `/problems/${encodeURIComponent(problemId)}/bundle`);
     const tests = mode === "submit" ? [...bundle.sample_tests, ...bundle.hidden_tests] : bundle.sample_tests;
 
     pyodide.globals.set("_USER_CODE", code);
@@ -613,6 +613,11 @@
 
     const runnerPy = `
 import json, time, traceback, io, sys
+def _to_json_value(value):
+    try:
+        return json.loads(json.dumps(value))
+    except (TypeError, ValueError):
+        return repr(value)[:500]
 tests = json.loads(_TESTS_JSON)
 out_buf = io.StringIO()
 old_out = sys.stdout
@@ -630,7 +635,7 @@ try:
             expected = tc.get("expected")
             tol = tc.get("float_tol")
             try:
-                actual = fn(**tc.get("input", {}))
+                actual = _to_json_value(fn(**tc.get("input", {})))
                 ms = round((time.perf_counter() - t0) * 1000.0, 3)
                 if tol is not None and isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
                     passed = abs(float(actual) - float(expected)) <= float(tol)
@@ -652,6 +657,19 @@ json.dumps({"problem_id": "${problemId}", "mode": "${mode}", "all_passed": len(t
     const resultJson = await pyodide.runPythonAsync(runnerPy);
     return JSON.parse(resultJson);
   }
+
+  // Quiz and mock interview use this: run on the server if allowed, otherwise in the browser.
+  window.nfRunCode = async ({ serverUrl, body, code, mode, id, testsUrl }) => {
+    const resp = await window.nfFetch(serverUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (resp.status === 403) return runWithPyodide(id, code, mode, testsUrl);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || `Request failed (${resp.status})`);
+    return data;
+  };
 
   function renderCodeResult(res) {
     const out = $("console-output");

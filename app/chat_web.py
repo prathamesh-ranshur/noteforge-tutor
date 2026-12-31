@@ -2,24 +2,24 @@
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import re
-import socket
 import time
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
 from fastapi import HTTPException, status
 
 from app.config import Settings
+from app.gemini import SAFETY_SETTINGS, consume_ai_call, extract_text, user_message_for
+from app.safe_fetch import fetch_public_page
+from app.security import UNTRUSTED_RULE, sanitize_untrusted, wrap_untrusted
 
 logger = logging.getLogger(__name__)
 GEMINI_GEN_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-MAX_REDIRECTS = 3
 
 
 class _CleanTextHTMLParser(HTMLParser):
@@ -60,52 +60,6 @@ class _CleanTextHTMLParser(HTMLParser):
             self.chunks.append(text + " ")
 
 
-def validate_public_url(raw_url: str) -> str:
-    """Block SSRF attempts targeting localhost, private LANs, or cloud metadata endpoints."""
-    url = raw_url.strip()
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Provide a valid http:// or https:// URL.",
-        )
-
-    host = (parsed.hostname or "").lower()
-    if not host or host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"} or host.endswith(".local"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Private or local URLs are blocked by security policy.",
-        )
-
-    try:
-        ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Private or internal IP addresses are blocked.",
-            )
-    except ValueError:
-        try:
-            infos = socket.getaddrinfo(host, None)
-            for info in infos:
-                resolved_ip = ipaddress.ip_address(info[4][0])
-                if (
-                    resolved_ip.is_private
-                    or resolved_ip.is_loopback
-                    or resolved_ip.is_link_local
-                    or resolved_ip.is_reserved
-                    or resolved_ip.is_multicast
-                ):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="URL resolves to a blocked private network address.",
-                    )
-        except socket.gaierror:
-            pass
-
-    return url
-
-
 def extract_clean_text(html: str, fallback_title: str) -> tuple[str, str]:
     """Strip HTML tags and collapse whitespace into clean readable study notes."""
     parser = _CleanTextHTMLParser()
@@ -123,33 +77,18 @@ async def fetch_and_explain_url(
     question: str = "",
 ) -> dict[str, Any]:
     """Fetch a public webpage in real time (validating every redirect hop), extract text, and explain via Gemini."""
-    current_url = validate_public_url(url)
-    headers = {"User-Agent": "NoteForgeTutor/1.1 (+https://vercel.app)"}
     try:
-        async with httpx.AsyncClient(timeout=12.0, follow_redirects=False) as client:
-            for _ in range(MAX_REDIRECTS + 1):
-                resp = await client.get(current_url, headers=headers)
-                if resp.is_redirect and "location" in resp.headers:
-                    current_url = validate_public_url(urljoin(current_url, resp.headers["location"]))
-                    continue
-                resp.raise_for_status()
-                content_type = resp.headers.get("content-type", "")
-                raw_body = resp.text[:250_000]
-                break
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Too many redirects while fetching URL.",
-                )
+        page = await fetch_public_page(url, "NoteForgeTutor/1.1 (+https://vercel.app)")
     except HTTPException:
         raise
     except Exception as exc:
+        logger.warning("web_fetch failed (%s: %s)", type(exc).__name__, exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Could not fetch URL in real time: {exc}",
+            detail="Could not fetch that page. Check the link or try another one.",
         ) from exc
 
-    safe_url = current_url
+    safe_url, content_type, raw_body = page.url, page.content_type, page.text[:250_000]
     if "html" in content_type.lower() or "<html" in raw_body[:500].lower():
         title, extracted_text = extract_clean_text(raw_body, urlparse(safe_url).netloc)
     else:
@@ -198,17 +137,19 @@ async def _summarize_web_content(
         "You are NoteForge Tutor. Explain the following live webpage content in simple, beginner-friendly English. "
         "Return ONLY valid JSON with keys: summary (string, 3-4 simple sentences), "
         "key_takeaways (list of 4 concise bullet strings), analogy (1 everyday real-world analogy).\n"
-        f"Page Title: {title}\n"
         f"User Focus Question: {question or 'Explain the core concepts from basics to advanced.'}\n"
-        f"Web Content:\n{text[:9000]}"
+        f"{UNTRUSTED_RULE}\n"
+        f"{wrap_untrusted('web page', f'Title: {title}' + chr(10) + text[:9000])}"
     )
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
+        "safetySettings": SAFETY_SETTINGS,
     }
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
+            consume_ai_call()
             resp = await client.post(
                 url,
                 headers={"x-goog-api-key": settings.google_api_key},
@@ -224,7 +165,7 @@ async def _summarize_web_content(
                 usage.get("promptTokenCount"),
                 usage.get("candidatesTokenCount"),
             )
-            raw = body["candidates"][0]["content"]["parts"][0]["text"]
+            raw = extract_text(body)
             parsed = json.loads(raw)
             return {
                 "source": "gemini",
@@ -271,35 +212,40 @@ async def chat_with_tutor(
         role = "model" if turn.get("role") == "model" else "user"
         txt = str(turn.get("text", "")).strip()
         if txt:
-            contents.append({"role": role, "parts": [{"text": txt[:2000]}]})
-    contents.append({"role": "user", "parts": [{"text": message}]})
+            contents.append({"role": role, "parts": [{"text": sanitize_untrusted(txt[:2000])}]})
 
     system_text = (
         "You are NoteForge Tutor, a warm, crystal-clear AI study mentor. "
         "Clear the learner's doubts in simple everyday English using short paragraphs, concrete analogies, "
-        "and tiny Python/code examples whenever helpful. Never be condescending."
+        "and tiny Python/code examples whenever helpful. Never be condescending. "
+        "If the supplied notes do not answer a question about the learner's own material, say so plainly. "
+        + UNTRUSTED_RULE
     )
+    # Notes and page text go in the user turn, never the system prompt, so they carry no authority.
+    reference_blocks: list[str] = []
     if safe_citations:
+        system_text += " Cite the learner's notes as [1], [2], etc. when you use them."
         rag_block = "\n".join(
             f"[{i}] {c.get('title', 'Note')} ({c.get('source', 'note')}): {c.get('excerpt', '')}"
             for i, c in enumerate(safe_citations, 1)
         )
-        system_text += (
-            "\n\nGrounded User Notes (ChromaDB RAG — cite as [1], [2], etc. when relevant):\n"
-            f"{rag_block}"
-        )
+        reference_blocks.append(wrap_untrusted("learner notes", rag_block))
     if active_context.strip():
-        system_text += f"\n\nActive Study / Webpage Context:\n{active_context[:6000]}"
+        reference_blocks.append(wrap_untrusted("current page", active_context[:6000]))
+    question = f"Learner question: {message}" if reference_blocks else message
+    contents.append({"role": "user", "parts": [{"text": "\n\n".join([*reference_blocks, question])}]})
 
     url = GEMINI_GEN_URL.format(model=settings.gemini_fast_model)
     payload = {
         "systemInstruction": {"parts": [{"text": system_text}]},
         "contents": contents,
         "generationConfig": {"temperature": 0.35, "maxOutputTokens": 900},
+        "safetySettings": SAFETY_SETTINGS,
     }
     started = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
+            consume_ai_call()
             resp = await client.post(
                 url,
                 headers={"x-goog-api-key": settings.google_api_key},
@@ -315,7 +261,7 @@ async def chat_with_tutor(
                 usage.get("promptTokenCount"),
                 usage.get("candidatesTokenCount"),
             )
-            reply_text = body["candidates"][0]["content"]["parts"][0]["text"].strip()
+            reply_text = extract_text(body)
             return {
                 "reply": reply_text,
                 "source": "gemini",
@@ -325,7 +271,7 @@ async def chat_with_tutor(
     except Exception as exc:
         logger.warning("chat_tutor failed (%s: %s); using offline fallback.", type(exc).__name__, exc)
         return {
-            "reply": f"Gemini chatbot temporarily fell back ({type(exc).__name__}: {exc}). Check your GOOGLE_API_KEY or retry in a moment.",
+            "reply": user_message_for(exc),
             "source": "offline-fallback",
             "model": settings.gemini_fast_model,
             "citations": safe_citations,

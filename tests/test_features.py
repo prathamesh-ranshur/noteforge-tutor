@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
+from app.gfg_bank import GFG_PROBLEMS
 from app.main import create_app
 
 
@@ -51,7 +52,8 @@ class TestNewFeatures(unittest.TestCase):
         )
         forge = self.client.post("/notes/forge", json={"title": "Redis Notes", "content": notes})
         self.assertEqual(forge.status_code, 200)
-        self.assertGreaterEqual(self.app.state.chroma_gfg.notes_count(), 1)
+        sid = self.client.cookies["nf_session"]
+        self.assertGreaterEqual(self.app.state.chroma_gfg.notes_count(sid), 1)
 
         chat = self.client.post(
             "/chat/ask",
@@ -63,7 +65,7 @@ class TestNewFeatures(unittest.TestCase):
         self.assertIn("Redis TTL Jitter", cites[0]["title"])
 
         self.client.post("/notes/clear")
-        self.assertEqual(self.app.state.chroma_gfg.notes_count(), 0)
+        self.assertEqual(self.app.state.chroma_gfg.notes_count(sid), 0)
 
     def test_code_review_offline_and_mocked_llm(self) -> None:
         offline = self.client.post(
@@ -98,6 +100,11 @@ class TestNewFeatures(unittest.TestCase):
             json={
                 "coding_problem_ids": [p["id"] for p in data["coding_problems"]],
                 "coding_passed_ids": [p["id"] for p in data["coding_problems"]],
+                "coding_solutions": {
+                    p["id"]: p["solution_code"]
+                    for p in GFG_PROBLEMS
+                    if p["id"] in {c["id"] for c in data["coding_problems"]}
+                },
                 "question_ids": [q["id"] for q in data["questions"]],
                 "answers": {},
                 "hints_used_by_q": {},

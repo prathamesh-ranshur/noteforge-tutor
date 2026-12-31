@@ -70,7 +70,7 @@
     statusPill.textContent = "Minting Ephemeral Token...";
 
     try {
-      const resp = await fetch("/live/token", {
+      const resp = await window.nfFetch("/live/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ topic }),
@@ -143,7 +143,7 @@
     form.append("prompt", $("vision-prompt-input")?.value.trim() || "Explain this diagram simply.");
 
     try {
-      const resp = await fetch("/brain/explain-image", { method: "POST", body: form });
+      const resp = await window.nfFetch("/brain/explain-image", { method: "POST", body: form });
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || "Image analysis failed");
       const bullets = (data.key_takeaways || []).map((t) => `• ${t}`).join("\n");
@@ -226,7 +226,7 @@
   async function loadLearningHub() {
     if (!$("hub-grid")) return;
     try {
-      const resp = await fetch("/resources");
+      const resp = await window.nfFetch("/resources");
       const data = await resp.json();
       hubTopicsCache = data.topics || [];
       const sel = $("hub-topic-filter");
@@ -505,7 +505,7 @@
         $("brain-topic-input")?.value ||
         $("note-title-input")?.value ||
         "";
-      const resp = await fetch("/chat/ask", {
+      const resp = await window.nfFetch("/chat/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -545,7 +545,7 @@
     }
 
     try {
-      const resp = await fetch("/notes/forge-url", {
+      const resp = await window.nfFetch("/notes/forge-url", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: rawUrl }),

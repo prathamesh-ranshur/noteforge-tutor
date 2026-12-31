@@ -60,7 +60,7 @@
 
   async function loadBankMeta() {
     try {
-      const resp = await fetch("/quiz/bank/meta");
+      const resp = await window.nfFetch("/quiz/bank/meta");
       const data = await resp.json();
       const sel = $("qa-topic-select");
       if (sel) {
@@ -148,7 +148,7 @@
 
     let data;
     try {
-      const resp = await fetch("/quiz/bank/generate", {
+      const resp = await window.nfFetch("/quiz/bank/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -342,21 +342,22 @@
         arena.answers[q.id] = ed.value;
         outBox.textContent = "Running sandboxed tests...";
         try {
-          const resp = await fetch("/quiz/bank/code-check", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ question_id: q.id, code: ed.value }),
+          const res = await window.nfRunCode({
+            serverUrl: "/quiz/bank/code-check",
+            body: { question_id: q.id, code: ed.value },
+            code: ed.value,
+            mode: "submit",
+            id: q.id,
+            testsUrl: `/quiz/bank/coding-tests/${encodeURIComponent(q.id)}`,
           });
-          const res = await resp.json();
-          if (!resp.ok) throw new Error(res.detail || "Execution unavailable in this environment.");
           if (res.blocked_reason) {
             outBox.textContent = `Blocked: ${res.blocked_reason}`;
             statusBadge.className = "pill pill-fail";
             statusBadge.textContent = "Blocked";
             return;
           }
-          const lines = (res.results || []).map(
-            (r) => `${r.passed ? "PASS" : "FAIL"} [${r.name}] expected=${JSON.stringify(r.expected)} actual=${JSON.stringify(r.actual)}${r.error ? ` err=${r.error}` : ""}`
+          const lines = (res.diffs || []).map(
+            (r) => `${r.passed ? "PASS" : "FAIL"} [${r.test_name}] expected=${JSON.stringify(r.expected)} actual=${JSON.stringify(r.actual)}${r.error ? ` err=${r.error}` : ""}`
           );
           outBox.textContent = lines.join("\n") || "No test output.";
           if (res.all_passed) {
@@ -441,11 +442,18 @@
     stage.appendChild(wrap);
   }
 
+  function showSubmitError(panelId, detail) {
+    const panel = $(panelId);
+    if (!panel) return;
+    panel.classList.remove("hidden");
+    panel.textContent = typeof detail === "string" ? detail : "Could not submit. Your answers are still here; please try again.";
+  }
+
   async function submitBankQuiz() {
     if (!arena.questions.length) return;
     stopTimer();
     const elapsed_sec = Math.floor((Date.now() - arena.startedAt) / 1000);
-    const resp = await fetch("/quiz/bank/submit", {
+    const resp = await window.nfFetch("/quiz/bank/submit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -456,7 +464,11 @@
         coding_passed_ids: Array.from(arena.codingPassed),
       }),
     });
-    const r = await resp.json();
+    const r = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showSubmitError("qa-results", r.detail);
+      return;
+    }
     renderResultsDashboard(r);
   }
 
@@ -601,6 +613,18 @@
       appendFormattedText(expP, item.explanation || "");
 
       card.append(header, qP, compareGrid, expP);
+      const gradingNotes = {
+        "keyword-estimate": "Estimated from key terms only. Compare your answer with the model answer.",
+        "ai-rubric": "Graded by AI against the model answer.",
+        "self-reported": "Tests ran in your browser.",
+      };
+      const gradingNote = [item.feedback, gradingNotes[item.grading_method]].filter(Boolean).join(" ");
+      if (gradingNote && item.status !== "unattempted") {
+        const gP = document.createElement("p");
+        gP.className = "muted";
+        gP.textContent = gradingNote;
+        card.appendChild(gP);
+      }
       if (item.distractor_notes) {
         const dP = document.createElement("p");
         dP.className = "muted";
@@ -630,6 +654,7 @@
     answers: {},
     hintsUsed: {},
     codingPassed: new Set(),
+    codingSolutions: {},
     remainingSec: 45 * 60,
     startedAt: 0,
     timerId: null,
@@ -655,13 +680,14 @@
     $("mock-results")?.classList.add("hidden");
     $("qa-notice-banner")?.classList.add("hidden");
 
-    const resp = await fetch("/mock-interview/start", { method: "POST" });
+    const resp = await window.nfFetch("/mock-interview/start", { method: "POST" });
     const data = await resp.json();
     mockState.codingProblems = data.coding_problems || [];
     mockState.questions = data.questions || [];
     mockState.answers = {};
     mockState.hintsUsed = {};
     mockState.codingPassed = new Set();
+    mockState.codingSolutions = {};
     mockState.remainingSec = data.duration_sec || 45 * 60;
     mockState.startedAt = Date.now();
 
@@ -726,13 +752,14 @@
       runBtn.addEventListener("click", async () => {
         out.textContent = "Running tests...";
         try {
-          const resp = await fetch("/code/run", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ problem_id: p.id, code: ed.value, mode: "submit" }),
+          mockState.codingSolutions[p.id] = ed.value;
+          const res = await window.nfRunCode({
+            serverUrl: "/code/run",
+            body: { problem_id: p.id, code: ed.value, mode: "submit" },
+            code: ed.value,
+            mode: "submit",
+            id: p.id,
           });
-          const res = await resp.json();
-          if (!resp.ok) throw new Error(res.detail || "Execution unavailable on this host.");
           if (res.all_passed) {
             mockState.codingPassed.add(p.id);
             badge.className = "pill pill-pass";
@@ -817,19 +844,24 @@
   async function submitMockInterview() {
     stopMockTimer();
     const elapsed_sec = Math.floor((Date.now() - mockState.startedAt) / 1000);
-    const resp = await fetch("/mock-interview/submit", {
+    const resp = await window.nfFetch("/mock-interview/submit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         coding_problem_ids: mockState.codingProblems.map((p) => p.id),
         coding_passed_ids: Array.from(mockState.codingPassed),
+        coding_solutions: mockState.codingSolutions,
         question_ids: mockState.questions.map((q) => q.id),
         answers: mockState.answers,
         hints_used_by_q: mockState.hintsUsed,
         elapsed_sec,
       }),
     });
-    const r = await resp.json();
+    const r = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      showSubmitError("mock-results", r.detail);
+      return;
+    }
     const panel = $("mock-results");
     if (!panel) return;
     panel.classList.remove("hidden");
@@ -891,7 +923,7 @@
     });
     $("qa-submit-btn")?.addEventListener("click", submitBankQuiz);
     $("clear-notes-btn")?.addEventListener("click", async () => {
-      await fetch("/notes/clear", { method: "POST" });
+      await window.nfFetch("/notes/clear", { method: "POST" });
       localStorage.removeItem("noteforge_mastery_v1");
       window.location.reload();
     });
