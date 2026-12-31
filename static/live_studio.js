@@ -450,85 +450,7 @@
     URL.revokeObjectURL(url);
   }
 
-  /* Live Web URL Analyzer + Always-On Gemini AI Tutor Chatbot */
-  let chatHistory = [];
-  let activeStudyContext = "";
-
-  function setActiveChatContext(label, contextText) {
-    activeStudyContext = contextText || "";
-    const pill = $("chat-context-pill");
-    if (pill) pill.textContent = `Context: ${label}`;
-  }
-
-  function appendChatBubble(role, text, citations = []) {
-    const box = $("chat-messages");
-    if (!box) return;
-    const div = document.createElement("div");
-    div.className = `chat-msg ${role === "user" ? "user" : "bot"}`;
-    const body = document.createElement("div");
-    body.textContent = text;
-    div.appendChild(body);
-    if (role !== "user" && Array.isArray(citations) && citations.length) {
-      const row = document.createElement("div");
-      row.className = "citation-row";
-      citations.forEach((c, i) => {
-        const chip = document.createElement("span");
-        chip.className = "citation-chip";
-        chip.title = c.excerpt || "";
-        chip.textContent = `[${i + 1}] ${c.title || c.source || "Note"}`;
-        row.appendChild(chip);
-      });
-      div.appendChild(row);
-    }
-    box.appendChild(div);
-    box.scrollTop = box.scrollHeight;
-  }
-
-  async function sendTutorChatMessage(overrideText = "") {
-    const input = $("chat-input");
-    const msg = (overrideText || input?.value || "").trim();
-    if (!msg) return;
-    if (input && !overrideText) input.value = "";
-
-    appendChatBubble("user", msg);
-    chatHistory.push({ role: "user", text: msg });
-
-    const typing = document.createElement("div");
-    typing.className = "chat-msg bot";
-    typing.textContent = "Thinking...";
-    $("chat-messages")?.appendChild(typing);
-
-    try {
-      const fallbackContext =
-        activeStudyContext ||
-        $("prob-title")?.textContent ||
-        $("brain-topic-input")?.value ||
-        $("note-title-input")?.value ||
-        "";
-      const resp = await window.nfFetch("/chat/ask", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: msg,
-          history: chatHistory.slice(-10),
-          active_context: fallbackContext,
-        }),
-      });
-      const data = await resp.json();
-      typing.remove();
-      if (!resp.ok) throw new Error(data.detail || "Chat error");
-      appendChatBubble("bot", data.reply, data.citations || []);
-      chatHistory.push({ role: "model", text: data.reply });
-
-      if ($("read-aloud-toggle")?.checked && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(new SpeechSynthesisUtterance(data.reply));
-      }
-    } catch (err) {
-      typing.textContent = err.message;
-    }
-  }
-
+  /* Live Web URL Analyzer */
   async function analyzeWebLink() {
     const urlInput = $("note-url-input");
     const box = $("url-analysis-box");
@@ -573,13 +495,12 @@
         askBtn.className = "btn btn-gold-outline mt-10";
         askBtn.textContent = "Ask Gemini Chatbot about this link";
         askBtn.addEventListener("click", () => {
-          $("gemini-chat-panel")?.classList.remove("hidden");
-          $("chat-input")?.focus();
+          window.nfTutor?.open();
         });
         box.append(h4, p, ul, ana, askBtn);
       }
 
-      setActiveChatContext(`Web Link: ${data.title}`, `${data.title}\n${data.summary}\n${data.context_preview}`);
+      window.nfTutor?.setPage(data.title, `${data.summary}\n${data.context_preview}`);
       if (statusEl) statusEl.textContent = `Analyzed live link & forged ${data.chunk_count} flashcards!`;
       if ($("note-title-input")) $("note-title-input").value = data.title;
     } catch (err) {
@@ -613,25 +534,6 @@
       obs.observe(stepsContainer, { childList: true });
     }
     $("forge-url-btn")?.addEventListener("click", analyzeWebLink);
-    $("gemini-chat-fab")?.addEventListener("click", () => {
-      $("gemini-chat-panel")?.classList.toggle("hidden");
-      $("chat-input")?.focus();
-    });
-    $("chat-close-btn")?.addEventListener("click", () => $("gemini-chat-panel")?.classList.add("hidden"));
-    $("chat-clear-btn")?.addEventListener("click", () => {
-      chatHistory = [];
-      if ($("chat-messages")) $("chat-messages").innerHTML = '<div class="chat-msg bot">Chat cleared. Ask any new doubt!</div>';
-    });
-    $("chat-send-btn")?.addEventListener("click", () => sendTutorChatMessage());
-    $("chat-input")?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        sendTutorChatMessage();
-      }
-    });
-    document.querySelectorAll(".chat-chip").forEach((chip) => {
-      chip.addEventListener("click", () => sendTutorChatMessage(chip.dataset.prompt || ""));
-    });
     loadLearningHub();
   });
 })();

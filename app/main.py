@@ -20,7 +20,7 @@ from app.chroma_gfg import ChromaGFGStore
 from app.code_runner import load_problems, run_code_sandboxed, to_problem_summary
 from app.config import get_settings
 from app.db import NoteForgeDB
-from app.gemini import configure_budget
+from app.gemini import configure_budget, user_message_for
 from app.gfg_bank import GFG_PROBLEMS
 from app.ingest import DEFAULT_STARTER_NOTES, parse_notes_to_concepts
 from app.llm_brain import explain_simply
@@ -69,17 +69,28 @@ from app.security import (
     verify_optional_api_key,
 )
 from app.session import SessionMiddleware, session_id
+from app.tutor import Skill, create_check, stream_reply
 from app.visual_agent import build_visual_guide
 from app.voice import transcribe_audio_local
 
 
 class ChatTurn(BaseModel):
     role: Literal["user", "model"] = "user"
-    text: str = Field(..., min_length=1, max_length=2000)
+    text: str = Field(..., min_length=1, max_length=12000)
 
 
 class ChatAskRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
+    active_context: str = Field(default="", max_length=8000)
+
+
+class TutorRequest(ChatAskRequest):
+    skill: Skill = "ask"
+
+
+class TutorCheckRequest(BaseModel):
+    topic: str = Field(default="the topic we are discussing", min_length=1, max_length=300)
     history: list[ChatTurn] = Field(default_factory=list, max_length=40)
     active_context: str = Field(default="", max_length=8000)
 
@@ -606,6 +617,48 @@ def create_app() -> FastAPI:
             live_settings,
             citations=citations,
         )
+
+    @application.post("/chat/stream")
+    async def chat_stream(req: TutorRequest, request: Request) -> StreamingResponse:
+        limit(request, "chat")
+        check_prompt_injection(req.message)
+        events = stream_reply(
+            message=req.message,
+            history=[t.model_dump() for t in req.history],
+            context=req.active_context,
+            skill=req.skill,
+            citations=application.state.chroma_gfg.search_notes(session_id(request), req.message, limit=3),
+            settings=get_settings(),
+        )
+
+        async def body() -> AsyncGenerator[str, None]:
+            async for event in events:
+                yield f"data: {json.dumps(event)}\n\n"
+
+        return StreamingResponse(
+            body(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    @application.post("/chat/check")
+    async def chat_check(req: TutorCheckRequest, request: Request) -> dict:
+        """One practice question for the chat window."""
+        limit(request, "chat")
+        check_prompt_injection(req.topic)
+        live_settings = get_settings()
+        if not live_settings.google_api_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Practice questions need a Gemini key on this server. Try the Quiz Arena instead.",
+            )
+        try:
+            return await create_check(
+                req.topic, [t.model_dump() for t in req.history], req.active_context, live_settings
+            )
+        except Exception as exc:
+            logger.warning("tutor check failed (%s)", type(exc).__name__)
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=user_message_for(exc)) from exc
 
     @application.post("/notes/forge-url")
     async def forge_from_url(req: ForgeUrlRequest, request: Request) -> dict:
