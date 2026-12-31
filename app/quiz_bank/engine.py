@@ -64,17 +64,6 @@ class AdaptiveQuizTracker:
             f"Adaptive Mastery ({pct}% accuracy -> 10% Easy / 30% Medium / 60% Advanced)",
         )
 
-    def priority_key(self, q: dict[str, Any]) -> tuple[int, float]:
-        """Prioritize previously missed questions first, then unseen questions, then seen ones."""
-        qid = q["id"]
-        if qid in self.missed_ids:
-            tier = 0
-        elif qid not in self.seen_ids:
-            tier = 1
-        else:
-            tier = 2
-        return (tier, random.random())
-
     def reset(self) -> None:
         self.topic_correct.clear()
         self.topic_total.clear()
@@ -189,6 +178,24 @@ def _matches_query(q: dict[str, Any], query: str) -> bool:
     return any(tok in haystack for tok in tokens)
 
 
+def _rank_pool(
+    pool: list[dict[str, Any]], tracker: AdaptiveQuizTracker, recent_ids: list[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split into new questions (random order) and seen ones (missed first, then longest ago)."""
+    last_seen = {qid: n for n, qid in enumerate(recent_ids, 1)}
+    fresh = [q for q in pool if q["id"] not in last_seen and q["id"] not in tracker.seen_ids]
+    random.shuffle(fresh)
+    fresh_ids = {q["id"] for q in fresh}
+    seen = [q for q in pool if q["id"] not in fresh_ids]
+    seen.sort(key=lambda q: (q["id"] not in tracker.missed_ids, last_seen.get(q["id"], 0), random.random()))
+    return fresh, seen
+
+
+def _level_targets(count: int, mix: dict[str, float]) -> dict[str, int]:
+    easy, medium = math.floor(count * mix["easy"]), math.floor(count * mix["medium"])
+    return {"easy": easy, "medium": medium, "advanced": count - easy - medium}
+
+
 def generate_bank_quiz(
     session_id: str,
     topic: str = "all",
@@ -198,83 +205,88 @@ def generate_bank_quiz(
     query: str = "",
     interview_mode: bool = False,
     allow_repeats: bool = False,
+    recent_ids: list[str] | None = None,
+    fill_other_types: bool = False,
 ) -> dict[str, Any]:
-    """Select questions dynamically with adaptive difficulty & missed/unseen prioritization."""
-    pool = list(get_question_bank())
+    """Pick questions for one quiz. A question never appears twice in the same quiz.
+
+    With allow_repeats, up to a fifth of the quiz reviews questions from earlier quizzes, missed ones first.
+    Without it, earlier questions return only when there are not enough new ones. The chosen topic, level
+    and search words always apply; fill_other_types relaxes only the question type.
+    """
     tracker = get_tracker(session_id)
-
+    base = list(get_question_bank())
     if topic and topic != "all":
-        pool = [q for q in pool if q["topic"] == topic]
+        base = [q for q in base if q["topic"] == topic]
     if query.strip():
-        pool = [q for q in pool if _matches_query(q, query)]
-    if interview_mode:
-        interview_types = {"interview", "scenario", "coding", "debugging"}
-        filtered = [q for q in pool if q["type"] in interview_types]
-        if filtered:
-            pool = filtered
-    elif question_type and question_type != "mixed":
-        pool = [q for q in pool if q["type"] == question_type]
-
+        base = [q for q in base if _matches_query(q, query)]
     use_adaptive = difficulty in {"mixed", "adaptive", ""}
     if not use_adaptive:
-        pool = [q for q in pool if q["difficulty"] == difficulty]
+        base = [q for q in base if q["difficulty"] == difficulty]
 
-    pool.sort(key=tracker.priority_key)
+    if interview_mode:
+        interview_types = {"interview", "scenario", "coding", "debugging"}
+        pool = [q for q in base if q["type"] in interview_types]
+    elif question_type and question_type != "mixed":
+        pool = [q for q in base if q["type"] == question_type]
+    else:
+        pool = base
 
-    selected: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
     adaptive_mix, adaptive_label = tracker.compute_adaptive_mix(topic or "all")
+    room = _level_targets(count, adaptive_mix) if use_adaptive else {difficulty: count}
+    selected: list[dict[str, Any]] = []
+    chosen: set[str] = set()
 
-    if use_adaptive and pool:
-        buckets = {
-            "easy": [q for q in pool if q["difficulty"] == "easy"],
-            "medium": [q for q in pool if q["difficulty"] == "medium"],
-            "advanced": [q for q in pool if q["difficulty"] == "advanced"],
-        }
-        e_cnt = math.floor(count * adaptive_mix["easy"])
-        m_cnt = math.floor(count * adaptive_mix["medium"])
-        a_cnt = max(0, count - e_cnt - m_cnt)
-        targets = {"easy": e_cnt, "medium": m_cnt, "advanced": a_cnt}
-
-        for diff_key in ("easy", "medium", "advanced"):
-            for q in buckets[diff_key][: targets[diff_key]]:
-                if q["id"] not in seen_ids and len(selected) < count:
-                    selected.append(q)
-                    seen_ids.add(q["id"])
-
-    for q in pool:
-        if len(selected) >= count:
-            break
-        if q["id"] not in seen_ids:
+    def take(candidates: list[dict[str, Any]], limit: int, respect_levels: bool = True) -> None:
+        for q in candidates:
+            if limit <= 0 or len(selected) >= count:
+                return
+            if q["id"] in chosen or (respect_levels and room.get(q["difficulty"], 0) <= 0):
+                continue
             selected.append(q)
-            seen_ids.add(q["id"])
+            chosen.add(q["id"])
+            room[q["difficulty"]] = room.get(q["difficulty"], 0) - 1
+            limit -= 1
 
-    repeated_count = 0
-    if allow_repeats and pool and len(selected) < count:
-        idx = 0
-        while len(selected) < count:
-            base = pool[idx % len(pool)]
-            repeated_count += 1
-            clone = dict(base)
-            clone["id"] = f"{base['id']}#r{repeated_count}"
-            selected.append(clone)
-            idx += 1
+    fresh, seen = _rank_pool(pool, tracker, recent_ids or [])
+    seen_ids = {q["id"] for q in seen}
+    if allow_repeats:
+        take(seen, count // 5)
+    take(fresh, count)
+    take(fresh, count, respect_levels=False)
+    take(seen, count, respect_levels=False)
+    matching = len(selected)
+    if fill_other_types and matching < count and len(pool) < len(base):
+        other_fresh, other_seen = _rank_pool([q for q in base if q["id"] not in chosen], tracker, recent_ids or [])
+        seen_ids |= {q["id"] for q in other_seen}
+        take([*other_fresh, *other_seen], count, respect_levels=False)
 
-    notice = None
-    if len(selected) == 0:
-        notice = "No questions matched your exact filters/query. Try broadening the topic, difficulty, or keyword."
-    elif len(selected) < count:
-        notice = f"Found {len(selected)} unique matching question(s) out of {count} requested (duplicates are never repeated)."
-    elif repeated_count > 0:
-        notice = f"Memory Mode: repeated {repeated_count} question(s) from the matching pool to reach {count} total."
+    order = {"easy": 0, "medium": 1, "advanced": 2}
+    selected.sort(key=lambda q: (order[q["difficulty"]], random.random()))
+    repeated_count = sum(q["id"] in seen_ids for q in selected)
+
+    notices: list[str] = []
+    if not selected:
+        notices.append("No questions match these filters. Try a different topic, level, or search.")
+    else:
+        if len(selected) > matching:
+            notices.append(
+                f"Only {matching} question(s) of this type are available here, so {len(selected) - matching} "
+                "of other types were added at the same level."
+            )
+        if len(selected) < count:
+            notices.append(f"Found {len(selected)} different question(s) out of {count}. None are repeated in this quiz.")
+        if repeated_count > (count // 5 if allow_repeats else 0):
+            notices.append(f"You have already seen {repeated_count} of these in earlier quizzes.")
 
     return {
         "requested_count": count,
         "returned_count": len(selected),
+        "matching_count": matching,
         "repeated_count": repeated_count,
         "interview_mode": interview_mode,
         "adaptive_summary": adaptive_label if use_adaptive else f"Fixed difficulty: {difficulty.upper()}",
-        "notice": notice,
+        "notice": " ".join(notices) or None,
         "questions": [_strip_answers(q, session_id) for q in selected],
     }
 

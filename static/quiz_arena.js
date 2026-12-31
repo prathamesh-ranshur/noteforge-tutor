@@ -42,6 +42,28 @@
     });
   }
 
+  const RECENT_KEY = "noteforge_quiz_recent_v1";
+
+  function recentIds() {
+    try {
+      const ids = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+      return Array.isArray(ids) ? ids.filter((id) => typeof id === "string").slice(-500) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // Remember what was shown, newest last, so the next quiz can prefer new questions.
+  function rememberShown(questions) {
+    const shown = questions.map((q) => q.id);
+    try {
+      const ids = [...recentIds().filter((id) => !shown.includes(id)), ...shown].slice(-500);
+      localStorage.setItem(RECENT_KEY, JSON.stringify(ids));
+    } catch (_) {
+      /* storage unavailable: quizzes still work, with less memory of earlier ones */
+    }
+  }
+
   function stopTimer() {
     if (arena.timerId) {
       clearInterval(arena.timerId);
@@ -159,9 +181,15 @@
           query,
           interview_mode: interviewMode,
           allow_repeats: Boolean($("qa-allow-repeats")?.checked),
+          recent_ids: recentIds(),
         }),
       });
-      data = await resp.json();
+      data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        data = { notice: typeof data.detail === "string" ? data.detail : "Could not build the quiz. Please try again." };
+      }
+    } catch (_) {
+      data = { notice: "Can't reach the server. Check your connection and try again." };
     } finally {
       hideBifrostLoader();
       loadBankMeta();
@@ -173,6 +201,7 @@
     }
 
     arena.questions = data.questions || [];
+    rememberShown(arena.questions);
     arena.currentIndex = 0;
     arena.answers = {};
     arena.hintsUsed = {};
