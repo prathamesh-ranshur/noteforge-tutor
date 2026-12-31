@@ -19,6 +19,10 @@ pip install pytest
 pytest -v
 ```
 
+## Gemini Tutor
+
+The chat window (`static/tutor_chat.js`) sees what is open: the coding problem with your code and test results, the current quiz question, or your notes. Untick the context line to stop sharing. Skills such as hint, debug, and review change how it teaches (`app/tutor.py`), and "Quiz me" adds an answerable question to the chat. Replies stream from `/chat/stream`. Chats are saved in the browser only.
+
 ## Evals
 
 ```bash

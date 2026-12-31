@@ -115,6 +115,7 @@
     document.addEventListener("keydown", (e) => {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "1") switchTab("notes");
       else if (e.key === "2") switchTab("quiz");
       else if (e.key === "3") switchTab("code");
@@ -773,38 +774,33 @@ json.dumps({"problem_id": "${problemId}", "mode": "${mode}", "all_passed": len(t
     }
   }
 
-  async function reviewCurrentCodeWithAI() {
-    if (!state.activeProblem) return;
-    const code = $("code-editor")?.value || "";
-    const panel = $("gemini-chat-panel");
-    const box = $("chat-messages");
-    panel?.classList.remove("hidden");
-
-    const appendMsg = (role, text) => {
-      if (!box) return null;
-      const div = document.createElement("div");
-      div.className = `chat-msg ${role}`;
-      div.textContent = text;
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
-      return div;
+  // What the tutor may see about the open problem. Read when a message is sent, so it is always current.
+  window.nfCodeContext = () => {
+    const p = state.activeProblem;
+    if (!p) return null;
+    return {
+      title: p.title,
+      description: p.description,
+      code: $("code-editor")?.value || "",
+      starter: p.starter_code || "",
+      tests: lastTestDiffText,
     };
+  };
 
-    appendMsg("user", `Review my solution for "${state.activeProblem.title}".`);
-    const pending = appendMsg("bot", "Reviewing your Python code and test diffs...");
-    try {
-      const res = await apiJson("/code/review", {
-        method: "POST",
-        body: JSON.stringify({
-          problem_id: state.activeProblem.id,
-          code,
-          test_diff: lastTestDiffText,
-        }),
-      });
-      if (pending) pending.textContent = res.review;
-    } catch (err) {
-      if (pending) pending.textContent = `Review failed: ${err.message}`;
-    }
+  window.nfInsertCode = (code) => {
+    const editor = $("code-editor");
+    if (!editor) return;
+    switchTab("code");
+    editor.focus();
+    editor.select();
+    // execCommand keeps the browser's undo history, so the learner's own code is one Ctrl+Z away.
+    if (!document.execCommand("insertText", false, code)) editor.value = code;
+    syncLineNumbers();
+  };
+
+  function reviewCurrentCodeWithAI() {
+    if (!state.activeProblem) return;
+    window.nfTutor?.run("review");
   }
 
   async function triggerBrainExplain(topic, context = "", question = "") {

@@ -8,6 +8,8 @@
   <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js" defer></script>
   <script src="/static/api.js" defer></script>
   <script src="/static/app.js" defer></script>
+  <script src="/static/markdown.js" defer></script>
+  <script src="/static/tutor_chat.js" defer></script>
   <script src="/static/live_studio.js" defer></script>
   <script src="/static/quiz_arena.js" defer></script>
   <script src="/static/mind_hud.js" defer></script>
@@ -447,42 +449,51 @@
     </section>
   </main>
 
-  <!-- FLOATING GEMINI AI TUTOR CHATBOT (AVAILABLE ON EVERY TAB) -->
-  <button id="gemini-chat-fab" class="chat-fab" type="button" aria-label="Open Gemini AI Tutor Chat">
-    <span class="chat-fab-dot"></span>
+  <!-- Gemini Tutor: available on every tab, behaviour in tutor_chat.js -->
+  <button id="gemini-chat-fab" class="chat-fab" type="button" aria-expanded="false" aria-controls="gemini-chat-panel">
+    <span class="chat-fab-dot" aria-hidden="true"></span>
     <span>Ask Gemini Tutor</span>
   </button>
 
-  <section id="gemini-chat-panel" class="chat-panel hidden" aria-label="Gemini AI Tutor Chatbot">
-    <div class="chat-header">
-      <div>
-        <span class="badge-mind">LIVE DOUBT SOLVER</span>
-        <h3>Gemini Tutor Chatbot</h3>
-      </div>
-      <div class="toolbar-group">
-        <button id="chat-clear-btn" class="btn btn-ghost" type="button" title="Clear chat">Clear</button>
-        <button id="chat-close-btn" class="btn btn-ghost" type="button" aria-label="Close chat">✕</button>
-      </div>
-    </div>
+  <section id="gemini-chat-panel" class="tutor hidden" role="complementary" aria-label="Gemini Tutor">
+    <div id="tutor-resize" class="tutor-resize" role="separator" aria-orientation="vertical" aria-label="Resize tutor" tabindex="0"></div>
 
-    <div id="chat-context-pill" class="chat-context-bar">Context: General Study Mode</div>
+    <header class="tutor-head">
+      <button id="tutor-history-btn" class="tutor-icon" type="button" aria-label="Your chats" title="Your chats" aria-expanded="false" aria-controls="tutor-history">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h9" /></svg>
+      </button>
+      <h3 id="tutor-title">New chat</h3>
+      <button id="tutor-new-btn" class="tutor-icon" type="button" aria-label="New chat" title="New chat">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
+      </button>
+      <button id="tutor-dock-btn" class="tutor-icon tutor-wide-only" type="button" aria-label="Dock beside the page" title="Dock beside the page" aria-pressed="false">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2" /><path d="M12 4v12" /></svg>
+      </button>
+      <button id="chat-close-btn" class="tutor-icon" type="button" aria-label="Close tutor" title="Close (Esc)">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+      </button>
+    </header>
 
-    <div id="chat-messages" class="chat-messages">
-      <div class="chat-msg bot">
-        Hi! I'm your live Gemini Tutor. Ask any doubt while reading notes, solving Python problems, or after analyzing a web link!
-      </div>
-    </div>
+    <div id="tutor-history" class="tutor-history hidden" role="region" aria-label="Your chats"></div>
 
-    <div class="chat-quick-chips">
-      <button class="chip-btn chat-chip" type="button" data-prompt="Explain this concept in the simplest possible English with a real-life analogy.">Explain Simply</button>
-      <button class="chip-btn chat-chip" type="button" data-prompt="Give me a tiny Python 3 code example for this.">Python Example</button>
-      <button class="chip-btn chat-chip" type="button" data-prompt="Ask me 1 quick question to test if I understood this.">Test Me</button>
-    </div>
+    <label class="tutor-context" id="tutor-context">
+      <input id="tutor-context-toggle" type="checkbox" checked />
+      <span id="chat-context-pill">Nothing open to share</span>
+    </label>
 
-    <div class="chat-input-row">
-      <input id="chat-input" class="input chat-input" type="text" placeholder="Ask any doubt (Enter to send)..." />
-      <button id="chat-send-btn" class="btn btn-gold" type="button">Send</button>
-    </div>
+    <div id="chat-messages" class="tutor-log" role="log" aria-live="off" tabindex="0"></div>
+    <div id="tutor-status" class="tutor-sr" role="status"></div>
+    <button id="tutor-jump" class="tutor-jump hidden" type="button">Jump to latest</button>
+
+    <div id="tutor-skills" class="tutor-skills" role="group" aria-label="Ways the tutor can help"></div>
+
+    <form id="tutor-form" class="tutor-form">
+      <textarea id="chat-input" rows="1" maxlength="2000" aria-label="Message the tutor" placeholder="Ask a question"></textarea>
+      <button id="tutor-mic-btn" class="tutor-icon" type="button" aria-label="Speak your question" title="Speak your question" aria-pressed="false">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="3" width="5" height="9" rx="2.5" /><path d="M4.5 10a5.5 5.5 0 0 0 11 0M10 15.5V18" /></svg>
+      </button>
+      <button id="chat-send-btn" class="tutor-send" type="submit">Send</button>
+    </form>
   </section>
 </body>
 </html>

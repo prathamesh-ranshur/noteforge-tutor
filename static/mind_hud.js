@@ -309,9 +309,9 @@
       recordAskedTopic(topic);
       triggerLightningSurge(1.2);
     });
-    $("chat-send-btn")?.addEventListener("click", () => {
-      const msg = $("chat-input")?.value;
-      if (msg && msg.trim().length > 2) recordAskedTopic(msg.trim().slice(0, 48));
+    document.addEventListener("tutor:asked", (e) => {
+      const msg = String(e.detail || "").trim();
+      if (msg.length > 2) recordAskedTopic(msg.slice(0, 48));
       triggerLightningSurge(1.0);
     });
 
